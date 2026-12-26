@@ -6,6 +6,7 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import org.assertj.core.api.AbstractAssert;
 import org.assertj.core.api.Condition;
 import org.assertj.core.api.ObjectAssert;
@@ -57,6 +58,17 @@ import org.jspecify.annotations.Nullable;
 @SuppressWarnings("UnusedReturnValue")
 public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>, Result<T, E>> {
 
+  // AssertJ's getter evaluates the supplier. Keep the reference instead. withFailMessage
+  // delegates to this override, including on nested ResultAssert instances.
+  private @Nullable Supplier<String> failureMessage;
+
+  @Override
+  public ResultAssert<T, E> overridingErrorMessage(Supplier<String> supplier) {
+    super.overridingErrorMessage(supplier);
+    failureMessage = supplier;
+    return myself;
+  }
+
   private ResultAssert(@Nullable Result<T, E> actual) {
     super(actual, ResultAssert.class);
   }
@@ -102,8 +114,13 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
       target.as(source.description());
     }
     target.withRepresentation(source.representation());
-    if (source.overridingErrorMessage() != null) {
-      target.overridingErrorMessage(source.overridingErrorMessage());
+    if (failureMessage != null) {
+      target.overridingErrorMessage(failureMessage);
+    } else {
+      String message = source.overridingErrorMessage();
+      if (message != null) {
+        target.getWritableAssertionInfo().overridingErrorMessage(message);
+      }
     }
     return target;
   }

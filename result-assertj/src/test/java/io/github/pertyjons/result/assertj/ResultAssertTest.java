@@ -736,6 +736,60 @@ class ResultAssertTest {
     private static final String DESCRIPTION = "result from user lookup";
 
     @Test
+    void lazyMessageIsEvaluatedOnlyOnFailureAndSurvivesParentChanges() {
+      var calls = new java.util.concurrent.atomic.AtomicInteger();
+      var parent = assertThat(Result.ok("ok")).withFailMessage(() -> "100% " + calls.incrementAndGet());
+      var child = parent.map(String::length).map(n -> n + 1).extractingValue();
+      parent.withFailMessage(() -> "changed");
+      child.isEqualTo(3);
+      assertThat(calls.get()).isZero();
+      assertThatThrownBy(() -> child.isEqualTo(4)).isInstanceOf(AssertionError.class)
+          .hasMessageContaining("100% 1");
+      assertThat(calls.get()).isOne();
+      assertThatThrownBy(() -> assertThat(Result.error("bad"))
+          .overridingErrorMessage(() -> "lazy").mapError(String::length).hasError(2))
+          .isInstanceOf(AssertionError.class).hasMessageContaining("lazy");
+    }
+
+    @Test
+    void formattedStringsAreCopiedWithoutFormattingAgain() {
+      var parent = assertThat(Result.error("bad")).withFailMessage("rate %s", "100% %n");
+      var child = parent.mapError(String::length).extractingError();
+      parent.overridingErrorMessage("changed");
+      assertThatThrownBy(() -> child.isEqualTo(4)).isInstanceOf(AssertionError.class)
+          .hasMessage("rate 100% " + System.lineSeparator());
+    }
+
+    @Test
+    void downstreamOverridesRespectAssertJMessageKinds() {
+      for (boolean extract : new boolean[] {false, true}) {
+        for (boolean supplier : new boolean[] {false, true}) {
+          var plain = assertThat(Result.ok("ok"));
+          var text = assertThat(Result.ok("ok")).withFailMessage("before");
+          var lazy = assertThat(Result.ok("ok")).overridingErrorMessage(() -> "before");
+          for (var parent : java.util.List.of(plain, text, lazy)) {
+            org.assertj.core.api.AbstractAssert<?, ?> child =
+                extract ? parent.extractingValue() : parent.map(String::trim);
+            Runnable override = () -> {
+              if (supplier) {
+                child.withFailMessage(() -> "after");
+              } else {
+                child.overridingErrorMessage("after");
+              }
+            };
+            if ((supplier && parent == text) || (!supplier && parent == lazy)) {
+              assertThatThrownBy(override::run).isInstanceOf(IllegalStateException.class);
+            } else {
+              override.run();
+              assertThatThrownBy(child::isNull).isInstanceOf(AssertionError.class)
+                  .hasMessageContaining("after");
+            }
+          }
+        }
+      }
+    }
+
+    @Test
     void mapKeepsDescription() {
       var result = Result.ok("hello", String.class);
       assertThatThrownBy(() -> assertThat(result).as(DESCRIPTION).map(String::trim).hasValue("x"))
