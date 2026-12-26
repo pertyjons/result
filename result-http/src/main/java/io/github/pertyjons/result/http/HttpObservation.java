@@ -47,13 +47,13 @@ public record HttpObservation(
 
   /** The final outcome, including failures outside the Result error channel. */
   public enum Outcome {
-    /** The send returned Ok, including successful decoding when requested. */
+    /** The result was Ok, including an Ok supplied by the caller on the returned future. */
     SUCCESS,
     /** The status predicate rejected the response. */
     STATUS,
     /** A network or body I/O failure occurred. */
     TRANSPORT,
-    /** The request or connection timed out. */
+    /** The total deadline, request timeout or connection timeout expired. */
     TIMEOUT,
     /** The synchronous caller was interrupted. */
     INTERRUPTED,
@@ -61,7 +61,7 @@ public record HttpObservation(
     DECODE,
     /** The asynchronous future was cancelled, or the exchange failed with cancellation. */
     CANCELLED,
-    /** A programming exception or Error escaped the send. */
+    /** Exceptional completion other than cancellation, including a caller’s orTimeout. */
     EXCEPTION
   }
 }

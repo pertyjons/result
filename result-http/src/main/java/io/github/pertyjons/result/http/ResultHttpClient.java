@@ -35,25 +35,26 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * A fluent, immutable adapter over {@link HttpClient} whose every exchange ends in a {@link
- * Result}. The API is used in three phases, and each phase only exposes the methods that make sense
- * in it:
+ * A fluent, immutable adapter over {@link HttpClient} that reports expected failures as
+ * {@link Result.Err}. The four phases of a request are:
  *
  * <ol>
  *   <li><b>Configure a client.</b> Start from {@link #DEFAULT} or one of the {@code create}
- *       factories and derive specialised instances with {@link #baseUrl}, {@link #header}, {@link
- *       #timeout}, {@link #deadline(Duration)}, {@link #maxErrorBodyBytes(int)}, {@link
+ *       factories and derive specialised instances with {@link #baseUrl}, {@link #allowCrossOrigin},
+ *       {@link #header}, {@link #withoutHeader}, {@link #timeout}, {@link #deadline(Duration)}, {@link #maxErrorBodyBytes(int)}, {@link
  *       #successWhen}, {@link #codec}, {@link #observe} and {@link #client}. Every such call
  *       returns a new instance; the original is untouched, so a shared constant can be refined per
  *       team or per call site without locking.
- *   <li><b>Build a request.</b> {@link #get}, {@link #delete} and {@link #head} return a {@link
- *       Request}. {@link #post}, {@link #put} and {@link #patch} return a {@link NeedsBody}, whose
+ *   <li><b>Choose a body.</b> {@link #get}, {@link #delete} and {@link #head} return a {@link
+ *       Request}. {@link #post}, {@link #put}, {@link #patch} and {@link #method} return a {@link NeedsBody}, whose
  *       only methods choose the body, so the chain cannot continue until that decision is made.
- *   <li><b>Send and handle.</b> {@link Request#send(BodyHandler)} and its overloads are the only
- *       methods with side effects. They return {@code Result<..., HttpError>}, after which the
- *       chain continues with {@code map}, {@code flatMap}, {@code mapError} and friends.
+ *   <li><b>Refine and send.</b> Set query parameters or headers, then call
+ *       {@link Request#send(BodyHandler)} or {@link Request#sendAsync(BodyHandler)}.
+ *   <li><b>Handle the result.</b> Apply {@code map}, {@code flatMap}, {@code mapError} or
+ *       {@code fold} to the Result, directly or in a future continuation.
  * </ol>
  *
+ * <p>The typed JSON requests below require a codec such as {@code result-http-jackson}.
  * <pre>{@code
  * static final ResultHttpClient API = ResultHttpClient.DEFAULT
  *     .baseUrl("https://api.example.com")
@@ -72,9 +73,9 @@ import java.util.regex.Pattern;
  *
  * <p><b>What is an error and what is a bug.</b> Anything that depends on the network or the server
  * becomes an {@link HttpError}: connection failures, timeouts, interruption, rejected status codes
- * and undecodable bodies. Anything the programmer controls throws instead: a relative path without
- * a base URL, a path template whose placeholder count does not match its arguments, a JSON method
- * without a configured {@link JsonCodec}.
+ * and undecodable bodies. Anything the programmer controls throws instead: an invalid URL, a disallowed origin,
+ * a relative path without a base URL, a mismatched path template or a JSON method without
+ * a configured {@link JsonCodec}.
  *
  * <p><b>Division of responsibility with {@link HttpClient}.</b> Settings that the JDK client owns,
  * such as connect timeout, redirects, proxy, SSL context, executor and HTTP version, are configured
@@ -89,7 +90,6 @@ public final class ResultHttpClient {
   private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(10);
   private static final IntPredicate DEFAULT_SUCCESS = status -> status >= 200 && status < 300;
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^/{}]*}");
-  private static final Pattern ABSOLUTE_URL = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*://.*");
 
   /**
    * A shared client built on {@link HttpClient#newHttpClient()}: no base URL, no default headers, a
@@ -104,7 +104,7 @@ public final class ResultHttpClient {
   public static final ResultHttpClient DEFAULT = create();
 
   private final HttpClient client;
-  private final Optional<URI> baseUrl;
+  private final RequestUrls urls;
   private final Map<String, String> headers;
   private final Duration timeout;
   private final IntPredicate successWhen;
@@ -115,7 +115,7 @@ public final class ResultHttpClient {
 
   private ResultHttpClient(
       HttpClient client,
-      Optional<URI> baseUrl,
+      RequestUrls urls,
       Map<String, String> headers,
       Duration timeout,
       IntPredicate successWhen,
@@ -124,7 +124,7 @@ public final class ResultHttpClient {
       Duration deadline,
       int maxErrorBodyBytes) {
     this.client = client;
-    this.baseUrl = baseUrl;
+    this.urls = urls;
     this.headers = headers;
     this.timeout = timeout;
     this.successWhen = successWhen;
@@ -158,7 +158,7 @@ public final class ResultHttpClient {
     requireNonNull(client, "client must not be null");
     return new ResultHttpClient(
         client,
-        Optional.empty(),
+        new RequestUrls(Optional.empty(), false),
         emptyHeaders(),
         DEFAULT_TIMEOUT,
         DEFAULT_SUCCESS,
@@ -172,7 +172,7 @@ public final class ResultHttpClient {
    * Creates a client over a new {@link HttpClient} configured inline.
    *
    * <pre>{@code
-   * ResultHttpClient.create(b -> b.connectTimeout(Duration.ofSeconds(2)).followRedirects(Redirect.NORMAL))
+   * ResultHttpClient.create(b -> b.connectTimeout(Duration.ofSeconds(2)).followRedirects(Redirect.NORMAL));
    * }</pre>
    *
    * @param configure receives the {@link HttpClient.Builder} before it is built, must not be null
@@ -203,36 +203,25 @@ public final class ResultHttpClient {
    */
   public ResultHttpClient client(HttpClient client) {
     requireNonNull(client, "client must not be null");
-    return new ResultHttpClient(client, baseUrl, headers, timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
+    return new ResultHttpClient(client, urls, headers, timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
   }
 
   /**
-   * Returns a copy that resolves relative paths against {@code baseUrl}. Trailing slashes on the
-   * base and leading slashes on paths are normalised, so {@code "https://h/api/"} and {@code
-   * "https://h/api"} behave the same. Absolute URLs passed to {@link #get} and friends ignore the
-   * base.
+   * Returns a copy that resolves relative paths against {@code baseUrl}. At most one trailing slash
+   * on the base and one leading slash on the path are removed before joining, so {@code "https://h/api/"} and {@code
+   * "https://h/api"} behave the same. Absolute URLs replace the base path and must match its
+   * scheme, host and effective port unless {@link #allowCrossOrigin()} was selected.
    *
    * @param baseUrl an absolute URL such as {@code https://api.example.com/v1}, must not be null
    * @return a new client
-   * @throws IllegalArgumentException if {@code baseUrl} is not an absolute URL or contains a query
+   * @throws IllegalArgumentException if {@code baseUrl} is not a valid absolute HTTP(S) URL or contains a query
    *     or fragment
    */
   public ResultHttpClient baseUrl(String baseUrl) {
     requireNonNull(baseUrl, "baseUrl must not be null");
-    if (!ABSOLUTE_URL.matcher(baseUrl).matches()) {
-      throw new IllegalArgumentException(
-          "baseUrl must be absolute, e.g. https://host/path: " + baseUrl);
-    }
-    URI parsed = URI.create(baseUrl);
-    if (parsed.getRawQuery() != null) {
-      throw new IllegalArgumentException("baseUrl must not contain a query: " + baseUrl);
-    }
-    if (parsed.getRawFragment() != null) {
-      throw new IllegalArgumentException("baseUrl must not contain a fragment: " + baseUrl);
-    }
     return new ResultHttpClient(
         client,
-        Optional.of(URI.create(stripTrailingSlash(baseUrl))),
+        urls.withBase(baseUrl),
         headers,
         timeout,
         successWhen,
@@ -240,6 +229,19 @@ public final class ResultHttpClient {
         observer,
         deadline,
         maxErrorBodyBytes);
+  }
+
+  /**
+   * Allows absolute request URLs with a different origin from the configured base, including
+   * HTTPS to HTTP. All default headers, including credentials, still apply. Prefer separate
+   * clients for unrelated services. Without a base, any valid absolute HTTP(S) URL is allowed.
+   * This setting applies only to initial targets. The JDK client controls redirects.
+   *
+   * @return a client that also permits other origins, leaving the original unchanged
+   */
+  public ResultHttpClient allowCrossOrigin() {
+    return new ResultHttpClient(client, new RequestUrls(urls.base(), true), headers, timeout,
+        successWhen, codec, observer, deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -255,7 +257,7 @@ public final class ResultHttpClient {
     requireNonNull(name, "name must not be null");
     requireNonNull(value, "value must not be null");
     return new ResultHttpClient(
-        client, baseUrl, with(headers, name, value), timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
+        client, urls, with(headers, name, value), timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -270,7 +272,7 @@ public final class ResultHttpClient {
     copy.putAll(headers);
     copy.remove(name);
     return new ResultHttpClient(
-        client, baseUrl, Collections.unmodifiableMap(copy), timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
+        client, urls, Collections.unmodifiableMap(copy), timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -284,7 +286,7 @@ public final class ResultHttpClient {
    */
   public ResultHttpClient timeout(Duration timeout) {
     return new ResultHttpClient(
-        client, baseUrl, headers, requirePositive(timeout), successWhen, codec, observer, deadline, maxErrorBodyBytes);
+        client, urls, headers, requirePositive(timeout), successWhen, codec, observer, deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -297,12 +299,13 @@ public final class ResultHttpClient {
    */
   public ResultHttpClient successWhen(IntPredicate successWhen) {
     requireNonNull(successWhen, "successWhen must not be null");
-    return new ResultHttpClient(client, baseUrl, headers, timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
+    return new ResultHttpClient(client, urls, headers, timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
   }
 
   /**
-   * Returns a copy that uses {@code codec} for {@link NeedsBody#json(Object)}, {@link
-   * Request#send(Class)} and {@link Request#send(TypeRef)}. Use this to supply a mapper that the
+   * Returns a copy that uses {@code codec} for {@link NeedsBody#json(Object)},
+   * {@link NeedsBody#tryJson(Object)}, {@link Request#send(Class)}, {@link Request#send(TypeRef)},
+   * {@link Request#sendAsync(Class)} and {@link Request#sendAsync(TypeRef)}. Use this to supply a mapper that the
    * rest of the application has configured instead of the one discovered through {@link
    * ServiceLoader}.
    *
@@ -311,7 +314,7 @@ public final class ResultHttpClient {
    */
   public ResultHttpClient codec(JsonCodec codec) {
     requireNonNull(codec, "codec must not be null");
-    return new ResultHttpClient(client, baseUrl, headers, timeout, successWhen, Optional.of(codec), observer, deadline, maxErrorBodyBytes);
+    return new ResultHttpClient(client, urls, headers, timeout, successWhen, Optional.of(codec), observer, deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -332,7 +335,7 @@ public final class ResultHttpClient {
   public ResultHttpClient observe(Consumer<HttpObservation> observer) {
     requireNonNull(observer, "observer must not be null");
     return new ResultHttpClient(
-        client, baseUrl, headers, timeout, successWhen, codec, Optional.of(observer), deadline, maxErrorBodyBytes);
+        client, urls, headers, timeout, successWhen, codec, Optional.of(observer), deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -346,7 +349,7 @@ public final class ResultHttpClient {
    * @throws IllegalArgumentException if {@code deadline} is zero or negative
    */
   public ResultHttpClient deadline(Duration deadline) {
-    return new ResultHttpClient(client, baseUrl, headers, timeout, successWhen, codec, observer,
+    return new ResultHttpClient(client, urls, headers, timeout, successWhen, codec, observer,
         requirePositive(deadline, "deadline"), maxErrorBodyBytes);
   }
 
@@ -359,7 +362,7 @@ public final class ResultHttpClient {
    * @throws IllegalArgumentException if {@code bytes} is negative
    */
   public ResultHttpClient maxErrorBodyBytes(int bytes) {
-    return new ResultHttpClient(client, baseUrl, headers, timeout, successWhen, codec, observer,
+    return new ResultHttpClient(client, urls, headers, timeout, successWhen, codec, observer,
         deadline, requireNonNegative(bytes));
   }
 
@@ -405,7 +408,7 @@ public final class ResultHttpClient {
    * @return the base URL, or empty
    */
   public Optional<URI> baseUrl() {
-    return baseUrl;
+    return urls.base();
   }
 
   /**
@@ -441,11 +444,12 @@ public final class ResultHttpClient {
    * Starts a {@code GET} request.
    *
    * @param path a path relative to the base URL, or an absolute URL; may contain {@code {name}}
-   *     placeholders that are filled positionally from {@code pathArgs}
+   *     placeholders that are filled positionally from {@code pathArgs}. Start a relative path
+   *     with a slash if its first segment contains a colon, for example {@code /users:batch}
    * @param pathArgs values for the placeholders, URL-encoded with {@code toString()}
    * @return the request, ready to send or refine
    * @throws IllegalArgumentException if the placeholder count does not match {@code pathArgs}, or
-   *     the path is relative and no base URL is set
+   *     the path is relative without a base, invalid or disallowed by the base origin
    */
   public Request get(String path, Object... pathArgs) {
     return new RequestSpec(this, "GET", resolve(path, pathArgs), BodyPublishers.noBody());
@@ -534,16 +538,7 @@ public final class ResultHttpClient {
   private String resolve(String path, Object... pathArgs) {
     requireNonNull(path, "path must not be null");
     requireNonNull(pathArgs, "pathArgs must not be null");
-    String filled = fillTemplate(path, pathArgs);
-    if (ABSOLUTE_URL.matcher(filled).matches()) {
-      return filled;
-    }
-    URI base =
-        baseUrl.orElseThrow(
-            () ->
-                new IllegalArgumentException(
-                    "path is relative and no baseUrl is configured: " + path));
-    return filled.isEmpty() ? base.toString() : base + "/" + stripLeadingSlash(filled);
+    return urls.resolve(fillTemplate(path, pathArgs));
   }
 
   private static String fillTemplate(String template, Object[] args) {
@@ -553,14 +548,14 @@ public final class ResultHttpClient {
     while (matcher.find()) {
       if (index >= args.length) {
         throw new IllegalArgumentException(
-            "path template has more placeholders than arguments: " + template);
+            "path template has more placeholders than arguments");
       }
       Object arg = requireNonNull(args[index++], "pathArgs must not contain null");
       matcher.appendReplacement(out, Matcher.quoteReplacement(encodeSegment(arg.toString())));
     }
     if (index < args.length) {
       throw new IllegalArgumentException(
-          "path template has fewer placeholders than arguments: " + template);
+          "path template has fewer placeholders than arguments");
     }
     matcher.appendTail(out);
     return out.toString();
@@ -572,14 +567,6 @@ public final class ResultHttpClient {
 
   private static String encodeQuery(String value) {
     return URLEncoder.encode(value, UTF_8);
-  }
-
-  private static String stripTrailingSlash(String s) {
-    return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
-  }
-
-  private static String stripLeadingSlash(String s) {
-    return s.startsWith("/") ? s.substring(1) : s;
   }
 
   private static Map<String, String> with(Map<String, String> headers, String name, String value) {
@@ -619,7 +606,7 @@ public final class ResultHttpClient {
   public sealed interface NeedsBody permits BodyStep {
 
     /**
-     * Uses a JDK body publisher as-is. No {@code Content-Type} is set.
+     * Uses a JDK body publisher as-is. Leaves any configured {@code Content-Type} unchanged.
      *
      * @param publisher the body, must not be null
      * @return the request, ready to send or refine
@@ -668,8 +655,10 @@ public final class ResultHttpClient {
 
   /**
    * A request that is complete and can be sent. Query parameters, headers, timeout and success
-   * predicate are optional refinements and may be given in any order. The {@code send} methods are
-   * the only ones with side effects; after them the chain continues on {@link Result}.
+   * predicate are optional refinements and may be given in any order. Only {@code send} and
+   * {@code sendAsync} initiate HTTP exchanges. Repeated sends require a reusable body publisher.
+   * Responses expose the final URI and headers. {@link HttpResponse#previousResponse()} is
+   * always empty, including for errors with a response, even after a redirect.
    */
   public sealed interface Request permits RequestSpec {
 
@@ -698,6 +687,7 @@ public final class ResultHttpClient {
      * or individual identifiers; the name is passed to the observer unchanged.
      *
      * @param name the operation name, must not be blank or null
+     * @throws IllegalArgumentException if the operation name is blank
      * @return a request with the operation name set
      */
     Request operation(String name);
@@ -750,7 +740,7 @@ public final class ResultHttpClient {
 
     /**
      * Sends the request and reads the body with {@code handler}. The handler must produce a
-     * non-null body; to ignore the body use {@link #send()}, which yields {@link Unit}, rather than
+     * non-null body. The client does not check this at runtime. To ignore the body use {@link #send()}, which yields {@link Unit}, rather than
      * {@link BodyHandlers#discarding()}, which yields null.
      *
      * <p>Runs the exchange on a virtual thread and waits up to the total deadline. Programming
@@ -776,7 +766,7 @@ public final class ResultHttpClient {
     /**
      * Sends the request and decodes the body to {@code type} with the configured {@link JsonCodec}.
      * The status is checked before decoding, so an error body from the server becomes {@link
-     * HttpError.Status} with its raw text rather than a decoding failure.
+     * HttpError.Status} with text up to the configured error-body limit.
      *
      * @param <T> the body type
      * @param type the class to decode to, must not be null
@@ -798,10 +788,13 @@ public final class ResultHttpClient {
 
     /**
      * Asynchronous form of {@link #send(BodyHandler)}. The future completes normally with an {@code
-     * Err} for every {@link HttpError}; it only completes exceptionally if it is cancelled or the
-     * exchange fails with something that is not an {@link IOException}. The exchange and JSON
+     * Err} for every {@link HttpError}. Cancellation and exceptions escaping the exchange
+     * complete it exceptionally. The exchange and JSON
      * decoding run on a virtual thread so the total deadline can interrupt them. Argument, codec
      * and request validation errors still throw before the future is returned.
+     * Completing the returned future externally (including via {@link CompletableFuture#orTimeout})
+     * can leave work running. The client closes any undelivered {@link AutoCloseable} response
+     * body. Use {@link #deadline(Duration)} to request interruption on timeout.
      *
      * @param <T> the body type
      * @param handler the JDK body handler, must not be null
@@ -996,10 +989,13 @@ public final class ResultHttpClient {
       int fragmentStart = url.indexOf('#');
       String beforeFragment = fragmentStart < 0 ? url : url.substring(0, fragmentStart);
       String fragment = fragmentStart < 0 ? "" : url.substring(fragmentStart);
-      String separator =
-          beforeFragment.endsWith("?") || beforeFragment.endsWith("&")
-              ? ""
-              : beforeFragment.contains("?") ? "&" : "?";
+      int start = beforeFragment.indexOf('?');
+      String separator;
+      if (start < 0) {
+        separator = "?";
+      } else {
+        separator = start == beforeFragment.length() - 1 || beforeFragment.endsWith("&") ? "" : "&";
+      }
       return beforeFragment + separator + String.join("&", query) + fragment;
     }
 
@@ -1053,7 +1049,15 @@ public final class ResultHttpClient {
       } catch (ExecutionException e) {
         return failed(requireNonNull(e.getCause()));
       } catch (InterruptedException e) {
-        exchange.cancel(true);
+        if (!exchange.cancel(true)) {
+          // A response can win cancellation after get() was interrupted. The worker will
+          // return Interrupted, so this body cannot reach DeadlineExchange.complete.
+          exchange.thenAccept(response -> {
+            if (response.body() instanceof Outcome.Accepted<T>(var body)) {
+              DeadlineExchange.closeUndelivered(body);
+            }
+          });
+        }
         Thread.currentThread().interrupt();
         return Result.error(HttpError.Interrupted.INSTANCE);
       }

@@ -12,33 +12,26 @@ import java.net.http.HttpTimeoutException;
  * The ways an HTTP exchange made through {@link ResultHttpClient} can fail at runtime. The type is
  * sealed so that a {@code switch} over it is exhaustive:
  *
- * <pre>{@code
- * String message = switch (error) {
- *   case Transport(var cause)      -> "network: " + cause.getMessage();
- *   case Timeout(var cause)        -> "timed out";
- *   case Interrupted()             -> "interrupted";
- *   case Status s                  -> "HTTP " + s.code() + ": " + s.body();
- *   case Decode(var error, var r)  -> "unreadable body: " + error.message();
- * };
- * }</pre>
+ * {@snippet file="HttpErrorExample.java" region="message"}
  *
  * <p>{@link Status} and {@link Decode} both carry the response, always with its body read as text
  * regardless of which body handler the caller asked for, and share the {@link WithResponse}
  * interface so the two can be handled together:
  *
  * <pre>{@code
- * case WithResponse r -> log.warn("{} {} -> {}", r.code(), r.uri(), r.body());
+ * case WithResponse r -> log.warn("HTTP {}", r.code());
  * }</pre>
  *
- * <p>Only conditions that depend on the network or the server become an {@code HttpError}.
- * Programming errors such as a malformed URL, a mismatched path template or a missing {@link
+ * <p>Expected failures include interruption and timeouts during body handling or decoding.
+ * Programming errors such as a malformed URL, a disallowed origin, a mismatched path template
+ * or a missing {@link
  * JsonCodec} throw {@link IllegalArgumentException} or {@link IllegalStateException} instead, in
  * the same way that {@link io.github.pertyjons.result.Result} rejects {@code null}.
  */
 public sealed interface HttpError {
 
   /**
-   * The request never produced a response: DNS failure, connection refused or reset, TLS handshake
+   * The exchange failed during transport: DNS failure, connection refused or reset, TLS handshake
    * failure, or a stream error while reading the body.
    *
    * @param cause the underlying exception, never null
@@ -82,7 +75,8 @@ public sealed interface HttpError {
   sealed interface WithResponse extends HttpError permits Status, Decode {
 
     /**
-     * The response, with its body read as text.
+     * The final response with its body read as text, bounded for {@link Status}.
+     * Responses returned by the client omit redirect history.
      *
      * @return the response, never null
      */
@@ -116,7 +110,7 @@ public sealed interface HttpError {
     }
 
     /**
-     * The response body as text, decoded with the charset from {@code Content-Type} or UTF-8. Empty
+     * The retained response text, decoded with the charset from {@code Content-Type} or UTF-8. Empty
      * if the server sent no body.
      *
      * @return the body, never null

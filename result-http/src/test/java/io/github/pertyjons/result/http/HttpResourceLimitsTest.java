@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -202,30 +203,47 @@ class HttpResourceLimitsTest {
     }
   }
 
-  @Test
-  void streamingResponseArrivingAfterCancellationIsClosed() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void streamedBodyIsClosedOnceOnlyWhenDeliveryLoses(boolean deadline) throws Exception {
     server.record("/stream", 200, "body");
     var closed = new CountDownLatch(1);
+    var closes = new AtomicInteger();
     ByteArrayInputStream body = new ByteArrayInputStream(new byte[0]) {
-      @Override public void close() { closed.countDown(); }
+      @Override public void close() {
+        closes.incrementAndGet();
+        closed.countDown();
+      }
     };
-    var response = api.get("/stream").send(BodyHandlers.replacing(body)).orElseThrow();
+    var response = api.get("/stream").sendAsync(BodyHandlers.replacing(body))
+        .get(5, TimeUnit.SECONDS).orElseThrow();
+    assertThat(response.body()).isSameAs(body);
+    assertThat(closes.get()).isZero();
     var entered = new CountDownLatch(1);
     var release = new CompletableFuture<Void>();
-    var exchange = new DeadlineExchange<HttpResponse<ByteArrayInputStream>>(Duration.ofSeconds(5), () -> {
+    var limit = Duration.ofSeconds(deadline ? 1 : 10);
+    var exchange = new DeadlineExchange<HttpResponse<ByteArrayInputStream>>(limit, () -> {
       entered.countDown();
       release.join();
       return Result.ok(response);
     }, () -> {});
     try {
       assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
-      assertThat(exchange.result().cancel(true)).isTrue();
+      if (deadline) {
+        assertThat(exchange.result().get(5, TimeUnit.SECONDS)).hasErrorInstanceOf(HttpError.Timeout.class);
+      } else {
+        assertThat(exchange.result().cancel(true)).isTrue();
+      }
       release.complete(null);
       assertThat(closed.await(2, TimeUnit.SECONDS)).isTrue();
-      assertThat(exchange.result()).isCancelled();
+      assertThat(closes.get()).isOne();
+      if (deadline) {
+        assertThat(exchange.result().join()).hasErrorInstanceOf(HttpError.Timeout.class);
+      } else {
+        assertThat(exchange.result()).isCancelled();
+      }
     } finally {
       release.complete(null);
-      body.close();
     }
   }
 }

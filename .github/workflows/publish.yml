@@ -20,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Validate release tag and version
+        id: validated
         run: python3 .github/scripts/validate_release.py
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
@@ -31,6 +32,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew build publishAndReleaseToMavenCentral --no-configuration-cache
         env:
+          RESULT_RELEASE_VERSION: ${{ steps.validated.outputs.version }}
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}

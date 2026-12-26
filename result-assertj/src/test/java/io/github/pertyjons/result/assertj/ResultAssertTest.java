@@ -5,10 +5,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.pertyjons.result.Result;
+import org.assertj.core.api.AbstractAssert;
 import org.assertj.core.api.Condition;
 import org.assertj.core.presentation.StandardRepresentation;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 @SuppressWarnings("java:S5778")
 class ResultAssertTest {
@@ -603,6 +606,13 @@ class ResultAssertTest {
   class Map2All {
 
     @Test
+    void rejectsNullSecondResultEvenAfterAnError() {
+      var err = Result.error("first", Integer.class);
+      assertThatThrownBy(() -> assertThat(err).map2All(null, Integer::sum))
+          .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
     void combinesValuesAndStaysInResultAssert() {
       assertThat(Result.ok(1, String.class))
           .map2All(Result.ok(2), Integer::sum)
@@ -627,6 +637,16 @@ class ResultAssertTest {
 
   @Nested
   class Map3All {
+
+    @Test
+    void rejectsEitherNullResultEvenAfterAnError() {
+      var err = Result.error("first", Integer.class);
+      Result.TriFunction<Integer, Integer, Integer, Integer> sum = (a, b, c) -> a + b + c;
+      assertThatThrownBy(() -> assertThat(err).map3All(null, err, sum))
+          .isInstanceOf(NullPointerException.class);
+      assertThatThrownBy(() -> assertThat(err).map3All(err, null, sum))
+          .isInstanceOf(NullPointerException.class);
+    }
 
     @Test
     void combinesValuesAndStaysInResultAssert() {
@@ -734,6 +754,74 @@ class ResultAssertTest {
   class PreservesAssertionState {
 
     private static final String DESCRIPTION = "result from user lookup";
+
+    @Test
+    void lazyMessageIsEvaluatedOnlyOnFailureAndSurvivesParentChanges() {
+      var calls = new java.util.concurrent.atomic.AtomicInteger();
+      var parent = assertThat(Result.ok("ok")).withFailMessage(() -> "100% " + calls.incrementAndGet());
+      var child = parent.map(String::length).map(n -> n + 1).extractingValue();
+      parent.withFailMessage(() -> "changed");
+      child.isEqualTo(3);
+      assertThat(calls.get()).isZero();
+      assertThatThrownBy(() -> child.isEqualTo(4)).isInstanceOf(AssertionError.class)
+          .hasMessageContaining("100% 1");
+      assertThat(calls.get()).isOne();
+      assertThatThrownBy(() -> assertThat(Result.error("bad"))
+          .overridingErrorMessage(() -> "lazy").mapError(String::length).hasError(2))
+          .isInstanceOf(AssertionError.class).hasMessageContaining("lazy");
+    }
+
+    @Test
+    void formattedStringsAreCopiedWithoutFormattingAgain() {
+      var parent = assertThat(Result.error("bad")).withFailMessage("rate %s", "100% %n");
+      var child = parent.mapError(String::length).extractingError();
+      parent.overridingErrorMessage("changed");
+      assertThatThrownBy(() -> child.isEqualTo(4)).isInstanceOf(AssertionError.class)
+          .hasMessage("rate 100% " + System.lineSeparator());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void downstreamOverridesRespectAssertJMessageKinds(boolean ok, boolean extract) {
+      Result<String, String> result = ok ? Result.ok("ok") : Result.error("bad");
+      for (boolean alias : new boolean[] {false, true}) {
+        for (boolean supplier : new boolean[] {false, true}) {
+          var plain = assertThat(result);
+          var text = assertThat(result).withFailMessage("before");
+          var lazy = assertThat(result).overridingErrorMessage(() -> "before");
+          for (var parent : java.util.List.of(plain, text, lazy)) {
+            AbstractAssert<?, ?> child;
+            if (extract) {
+              child = ok ? parent.extractingValue() : parent.extractingError();
+            } else {
+              child = ok ? parent.map(String::trim) : parent.mapError(String::trim);
+            }
+            if ((supplier && parent == text) || (!supplier && parent == lazy)) {
+              assertThatThrownBy(() -> override(child, alias, supplier))
+                  .isInstanceOf(IllegalStateException.class);
+            } else {
+              override(child, alias, supplier);
+              assertThatThrownBy(child::isNull).isInstanceOf(AssertionError.class)
+                  .hasMessageContaining("after");
+            }
+          }
+        }
+      }
+    }
+
+    private void override(AbstractAssert<?, ?> child, boolean alias, boolean supplier) {
+      if (alias) {
+        if (supplier) {
+          child.withFailMessage(() -> "after");
+        } else {
+          child.withFailMessage("after");
+        }
+      } else if (supplier) {
+        child.overridingErrorMessage(() -> "after");
+      } else {
+        child.overridingErrorMessage("after");
+      }
+    }
 
     @Test
     void mapKeepsDescription() {

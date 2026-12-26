@@ -19,6 +19,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandler;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.net.http.HttpResponse.BodySubscribers;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -30,6 +31,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class ResultHttpClientTest {
 
@@ -159,9 +162,10 @@ class ResultHttpClientTest {
     }
 
     @Test
-    void absoluteUrlIgnoresBase() {
+    void explicitOptInAllowsAnotherOrigin() {
       server.record("/direct", 200, "");
       ResultHttpClient.DEFAULT
+          .allowCrossOrigin()
           .baseUrl("https://example.invalid")
           .get(server.url() + "/direct")
           .send();
@@ -206,6 +210,27 @@ class ResultHttpClientTest {
       server.record("/search", 200, "");
       api.get("/search?x=1").query("y", 2).send();
       assertThat(server.last.get().query()).isEqualTo("x=1&y=2");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "/a&, /a&?q=42",
+        "/a&#part?x, /a&?q=42#part?x",
+        "/a?, /a?q=42",
+        "/a?x=1&, /a?x=1&q=42",
+        "/a?x=?, /a?x=?&q=42",
+        "/a%26?q=1#part, /a%26?q=1&q=42#part"
+    })
+    void querySeparatorDependsOnTheFirstQuestionMark(String path, String expected) {
+      assertThat(api.get(path).query("q", 42).toHttpRequest().uri().toString())
+          .isEqualTo(server.url() + expected);
+    }
+
+    @Test
+    void repeatedParametersPreserveOrderBeforeFragment() {
+      var request = api.get("/a?x=1&#part").query("q", 42).query("k", 1).query("q", 43);
+      assertThat(request.toHttpRequest().uri().toString())
+          .isEqualTo(server.url() + "/a?x=1&q=42&k=1&q=43#part");
     }
 
     @Test
@@ -283,12 +308,22 @@ class ResultHttpClientTest {
     }
 
     @Test
+    void describesTransportTimeoutAndInterruptionInJavadocExample() {
+      assertThat(HttpErrorExample.describe(new Transport(new ConnectException("refused"))))
+          .isEqualTo("network: refused");
+      assertThat(HttpErrorExample.describe(new Timeout(new HttpTimeoutException("expired"))))
+          .isEqualTo("timed out");
+      assertThat(HttpErrorExample.describe(new Interrupted())).isEqualTo("interrupted");
+    }
+
+    @Test
     void rejectedStatusIsStatusErrorWithWholeResponse() {
       server.record("/missing", 404, "no such thing");
       var result = api.get("/missing").send(BodyHandlers.ofString());
       assertThat(result).hasErrorInstanceOf(Status.class);
       var status = (Status) result.toOptionalError().orElseThrow();
       assertThat(status.code()).isEqualTo(404);
+      assertThat(HttpErrorExample.describe(status)).isEqualTo("HTTP 404: no such thing");
       assertThat(status.uri().getPath()).isEqualTo("/missing");
       assertThat(status.response().body()).isEqualTo("no such thing");
     }
@@ -337,6 +372,24 @@ class ResultHttpClientTest {
         case Result.Err<?, HttpError>(HttpError.WithResponse r) -> r.code() + ": " + r.body();
         case Result.Err<?, HttpError> err -> "no response";
       };
+    }
+
+    @Test
+    void followedRedirectExposesOnlyTheFinalResponse() {
+      server.on("/start", exchange -> {
+        exchange.getResponseHeaders().set("Location", "/end");
+        TestServer.respond(exchange, 302, "");
+      });
+      server.record("/end", 200, "done");
+      try (var client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build()) {
+        var request = api.client(client).get("/start");
+        var response = request.send(BodyHandlers.ofString()).orElseThrow();
+        assertThat(response.uri().getPath()).isEqualTo("/end");
+        assertThat(response.body()).isEqualTo("done");
+        assertThat(response.previousResponse()).isEmpty();
+        var error = request.successWhen(_ -> false).send().toOptionalError().orElseThrow();
+        assertThat(((Status) error).response().previousResponse()).isEmpty();
+      }
     }
 
     @Test
@@ -518,6 +571,7 @@ class ResultHttpClientTest {
       var result = json.get("/p").send(Person.class);
       assertThat(result).hasErrorInstanceOf(Decode.class);
       var decode = (Decode) result.toOptionalError().orElseThrow();
+      assertThat(HttpErrorExample.describe(decode)).isEqualTo("unreadable body: not a Person: <html>");
       assertThat(decode.error().message()).isEqualTo("not a Person: <html>");
       assertThat(decode.error().cause()).isEmpty();
       assertThat(decode.response().body()).isEqualTo("<html>");
@@ -575,6 +629,22 @@ class ResultHttpClientTest {
 
       assertThat(lying.decode("[]", new TypeRef<List<Person>>() {}))
           .hasError(CodecError.of("JSON codec produced java.lang.String, expected java.util.List"));
+    }
+
+    @Test
+    void attemptDistinguishesMissingCallbackFromThrownExceptions() {
+      assertThatThrownBy(() -> JsonCodec.attempt(null)).isInstanceOf(NullPointerException.class);
+      var npe = new NullPointerException();
+      assertThat(JsonCodec.attempt(() -> { throw npe; })).hasError(CodecError.of(npe));
+      var fatal = new AssertionError();
+      assertThatThrownBy(() -> JsonCodec.attempt(() -> { throw fatal; })).isSameAs(fatal);
+      try {
+        var interrupted = new InterruptedException();
+        assertThat(JsonCodec.attempt(() -> { throw interrupted; })).hasError(CodecError.of(interrupted));
+        assertThat(Thread.currentThread().isInterrupted()).isTrue();
+      } finally {
+        Thread.interrupted();
+      }
     }
 
     @Test

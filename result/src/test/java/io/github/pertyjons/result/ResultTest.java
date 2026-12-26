@@ -325,15 +325,18 @@ class ResultTest {
   class Fold {
 
     @Test
-    void appliesOkFunctionForOk() {
-      var result = Result.ok("hello", String.class).fold(String::length, e -> -1);
-      assertThat(result).isEqualTo(5);
+    void appliesOnlyTheSelectedFunction() {
+      Result<Integer, String> ok = Result.ok(1);
+      Result<Integer, String> err = Result.error("bad");
+      int value = ok.fold(n -> n, _ -> { throw new AssertionError(); });
+      int length = err.fold(_ -> { throw new AssertionError(); }, String::length);
+      assertThat(value).isEqualTo(1);
+      assertThat(length).isEqualTo(3);
     }
 
     @Test
-    void appliesErrorFunctionForError() {
-      var result = Result.error("fail", String.class).fold(String::length, e -> -1);
-      assertThat(result).isEqualTo(-1);
+    void runsJavadocExample() {
+      assertThat(FoldExample.lengths()).containsExactly(5, -1);
     }
 
     @Test
@@ -530,6 +533,27 @@ class ResultTest {
     }
   }
 
+  @Test
+  void missingCallableIsNotAnExceptionFromUserCode() {
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    java.util.function.Function<Exception, Exception> mapper = e -> {
+      calls.incrementAndGet();
+      return e;
+    };
+    assertThatThrownBy(() -> Result.ofCallable(null)).isInstanceOf(NullPointerException.class);
+    assertThatThrownBy(() -> Result.ofCallable(null, mapper)).isInstanceOf(NullPointerException.class);
+    assertThatThrownBy(() -> Result.ofCallable(null, mapper, Exception.class))
+        .isInstanceOf(NullPointerException.class);
+    assertThat(calls.get()).isZero();
+
+    var failure = new NullPointerException("from callable");
+    Callable<String> throwsNpe = () -> { throw failure; };
+    assertThat(Result.ofCallable(throwsNpe)).hasError(failure);
+    assertThat(Result.ofCallable(throwsNpe, mapper)).hasError(failure);
+    assertThat(Result.ofCallable(throwsNpe, mapper, Exception.class)).hasError(failure);
+    assertThat(calls.get()).isEqualTo(2);
+  }
+
   @Nested
   class OfCallable {
 
@@ -672,6 +696,14 @@ class ResultTest {
   class Map2 {
 
     @Test
+    void checksForNullOnlyWhenTheLastResultIsReached() {
+      var ok = Result.ok(1, String.class);
+      var err = Result.error("bad", Integer.class);
+      assertThat(Result.map2(err, null, Integer::sum)).hasError("bad");
+      assertThatThrownBy(() -> Result.map2(ok, null, Integer::sum)).isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
     void combinesTwoOkValues() {
       var result = Result.map2(Result.ok(1), Result.ok(2), Integer::sum);
       assertThat(result).hasValue(3);
@@ -702,6 +734,15 @@ class ResultTest {
 
   @Nested
   class Map3 {
+
+    @Test
+    void checksForNullOnlyWhenTheLastResultIsReached() {
+      var ok = Result.ok(1, String.class);
+      var err = Result.error("bad", Integer.class);
+      Result.TriFunction<Integer, Integer, Integer, Integer> sum = (a, b, c) -> a + b + c;
+      assertThat(Result.map3(err, ok, null, sum)).hasError("bad");
+      assertThatThrownBy(() -> Result.map3(ok, ok, null, sum)).isInstanceOf(NullPointerException.class);
+    }
 
     @Test
     void combinesThreeOkValues() {
@@ -752,6 +793,25 @@ class ResultTest {
               Result.error("third", String.class),
               (a, b, c) -> a + b + c);
       assertThat(result).hasError("first");
+    }
+  }
+
+  @Test
+  void accumulatingCombinatorsRejectEveryMissingInputEvenAlongsideErrors() {
+    var ok = Result.ok(1, String.class);
+    var err = Result.error("bad", Integer.class);
+    java.util.function.BinaryOperator<Integer> two = (_, _) -> fail("unexpected combination");
+    Result.TriFunction<Integer, Integer, Integer, Integer> three =
+        (_, _, _) -> fail("unexpected combination");
+    for (var other : List.of(ok, err)) {
+      assertThatThrownBy(() -> Result.map2All(null, other, two)).isInstanceOf(NullPointerException.class);
+      assertThatThrownBy(() -> Result.map2All(other, null, two)).isInstanceOf(NullPointerException.class);
+      assertThatThrownBy(() -> Result.map3All(null, other, ok, three))
+          .isInstanceOf(NullPointerException.class);
+      assertThatThrownBy(() -> Result.map3All(other, null, ok, three))
+          .isInstanceOf(NullPointerException.class);
+      assertThatThrownBy(() -> Result.map3All(ok, other, null, three))
+          .isInstanceOf(NullPointerException.class);
     }
   }
 
