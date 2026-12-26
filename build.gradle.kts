@@ -30,6 +30,7 @@ val verifyReleaseVersions = tasks.register("verifyReleaseVersions") {
             "Missing or invalid RESULT_RELEASE_VERSION"
         }
         val versions = inputs.properties.getValue("versions") as Map<*, *>
+        check(versions.isNotEmpty()) { "No modules to publish" }
         versions.forEach { (name, actual) ->
             check(actual == expected) { "Expected $name version $expected, found $actual" }
         }
@@ -47,7 +48,7 @@ gradle.projectsEvaluated {
                 put("${module.path} publications", "missing")
             }
             for (publication in publications) {
-                put("${module.path}:${publication.name}", publication.version)
+                put("${module.path}:${publication.name}", publication.version.orEmpty())
             }
         }
     }
@@ -136,10 +137,17 @@ subprojects {
             "errorprone"(catalog.nullaway)
         }
 
+        val automaticModuleName = "io.github.pertyjons." + name.replace('-', '.')
         // Compile the external Javadoc snippets as part of the test suite.
         val snippets = layout.projectDirectory.dir("src/snippets")
         extensions.getByType<SourceSetContainer>().named("test") {
             java.srcDir(snippets)
+        }
+        // Let IDEs resolve @snippet references from the published sources as well.
+        tasks.withType<Jar>().matching { it.name == "sourcesJar" }.configureEach {
+            from(snippets) {
+                into(automaticModuleName.replace('.', '/') + "/snippet-files")
+            }
         }
         tasks.withType<Javadoc>().configureEach {
             inputs.files(fileTree(snippets))
@@ -163,7 +171,6 @@ subprojects {
 
         // A stable JPMS name for module-path users, derived from the base package:
         // result-http-jackson -> io.github.pertyjons.result.http.jackson.
-        val automaticModuleName = "io.github.pertyjons." + name.replace('-', '.')
         tasks.named<Jar>("jar") {
             manifest {
                 attributes("Automatic-Module-Name" to automaticModuleName)

@@ -1,6 +1,7 @@
 """Exercise the actual release task in a disposable offline build, without publishing."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -38,26 +39,42 @@ def main():
             (fixture / script.parent.name).mkdir()
             shutil.copy(script, fixture / script.relative_to(ROOT))
         properties = fixture / "gradle.properties"
-        lines = properties.read_text().splitlines()
-        properties.write_text("\n".join("version=" + VERSION if line.startswith("version=")
-                                        else line for line in lines) + "\n")
+        contents, count = re.subn(r"^[ \t\f]*version[ \t]*=.*$", "version=" + VERSION,
+                                  properties.read_text(), flags=re.MULTILINE)
+        if count != 1:
+            raise AssertionError(f"Expected one fixture version assignment, found {count}")
+        properties.write_text(contents)
 
         verify(tmp)
         cached = verify(tmp)
         if "Configuration cache entry reused" not in cached:
             raise AssertionError(cached)
         verify(tmp, expected=None, failure="Missing or invalid RESULT_RELEASE_VERSION")
-        verify(tmp, expected="1.2.4", failure="Expected :result version 1.2.4")
+        changed = verify(tmp, expected="1.2.4", failure="Expected :result version 1.2.4")
+        if "Configuration cache entry reused" not in changed:
+            raise AssertionError(changed)
         verify(tmp, expected="1.2.3-SNAPSHOT", failure="Missing or invalid RESULT_RELEASE_VERSION")
         verify(tmp, "-Pversion=2.0.0", failure="Expected :result version 1.2.3, found 2.0.0")
 
         # Change only a publication, leaving the project and validated versions intact.
-        script = fixture / "result-http/build.gradle.kts"
-        original = script.read_text()
-        script.write_text(original + '\npublishing.publications.withType<MavenPublication>()'
-                          '.configureEach { version = "2.0.0" }\n')
-        verify(tmp, "--no-configuration-cache", failure="Expected :result-http:maven version")
-        script.write_text(original)
+        alter = fixture / "alter.gradle"
+        alter.write_text("""
+// Register before the root project's projectsEvaluated listener, after all
+// module afterEvaluate hooks have created their Maven publications.
+gradle.projectsEvaluated {
+    def module = rootProject.project(":result-http")
+    def publications = module.publishing.publications
+    if (module.hasProperty("removePublication")) {
+        publications.clear()
+    } else {
+        publications.getByName("maven").version = "2.0.0"
+    }
+}
+""")
+        verify(tmp, "--no-configuration-cache", "-I", str(alter),
+               failure="Expected :result-http:maven version 1.2.3, found 2.0.0")
+        verify(tmp, "--no-configuration-cache", "-I", str(alter), "-PremovePublication=true",
+               failure="Expected :result-http publications version 1.2.3, found missing")
 
         # Realize dependencies with placeholder values. Only the guard task executes.
         init = fixture / "inspect.gradle"
