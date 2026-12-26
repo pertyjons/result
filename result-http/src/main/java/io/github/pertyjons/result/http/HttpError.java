@@ -12,15 +12,7 @@ import java.net.http.HttpTimeoutException;
  * The ways an HTTP exchange made through {@link ResultHttpClient} can fail at runtime. The type is
  * sealed so that a {@code switch} over it is exhaustive:
  *
- * <pre>{@code
- * String message = switch (error) {
- *   case Transport(var cause)      -> "network: " + cause.getMessage();
- *   case Timeout(var cause)        -> "timed out";
- *   case Interrupted()             -> "interrupted";
- *   case Status s                  -> "HTTP " + s.code() + ": " + s.body();
- *   case Decode(var error, var r)  -> "unreadable body: " + error.message();
- * };
- * }</pre>
+ * {@snippet file="HttpErrorExample.java" region="message"}
  *
  * <p>{@link Status} and {@link Decode} both carry the response, always with its body read as text
  * regardless of which body handler the caller asked for, and share the {@link WithResponse}

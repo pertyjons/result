@@ -363,10 +363,9 @@ public sealed interface Result<T, E> {
   /**
    * Collapse both variants into a single value by applying the appropriate function.
    *
-   * <pre>{@code
-   * Result.ok("hello").fold(String::length, e -> -1)   // → 5
-   * Result.error("fail").fold(String::length, e -> -1) // → -1
+   * {@snippet file="FoldExample.java" region="fold"}
    *
+   * <pre>{@code
    * String message = result.fold(
    *     value -> "Got: " + value,
    *     error -> "Failed: " + error);

@@ -541,6 +541,7 @@ class ResultHttpClientTest {
       var result = json.get("/p").send(Person.class);
       assertThat(result).hasErrorInstanceOf(Decode.class);
       var decode = (Decode) result.toOptionalError().orElseThrow();
+      assertThat(HttpErrorExample.describe(decode)).isEqualTo("unreadable body: not a Person: <html>");
       assertThat(decode.error().message()).isEqualTo("not a Person: <html>");
       assertThat(decode.error().cause()).isEmpty();
       assertThat(decode.response().body()).isEqualTo("<html>");

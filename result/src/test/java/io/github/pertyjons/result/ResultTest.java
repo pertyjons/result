@@ -325,15 +325,8 @@ class ResultTest {
   class Fold {
 
     @Test
-    void appliesOkFunctionForOk() {
-      var result = Result.ok("hello", String.class).fold(String::length, e -> -1);
-      assertThat(result).isEqualTo(5);
-    }
-
-    @Test
-    void appliesErrorFunctionForError() {
-      var result = Result.error("fail", String.class).fold(String::length, e -> -1);
-      assertThat(result).isEqualTo(-1);
+    void appliesOnlyTheSelectedFunction() {
+      assertThat(FoldExample.lengths()).containsExactly(5, -1);
     }
 
     @Test

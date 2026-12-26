@@ -136,6 +136,17 @@ subprojects {
             "errorprone"(catalog.nullaway)
         }
 
+        // Compile the external Javadoc snippets as part of the test suite.
+        val snippets = layout.projectDirectory.dir("src/snippets")
+        extensions.getByType<SourceSetContainer>().named("test") {
+            java.srcDir(snippets)
+        }
+        tasks.withType<Javadoc>().configureEach {
+            inputs.files(fileTree(snippets))
+            (options as StandardJavadocDocletOptions)
+                .addStringOption("-snippet-path", snippets.asFile.absolutePath)
+        }
+
         tasks.withType<JavaCompile>().configureEach {
             options.compilerArgs.addAll(listOf("-Xlint:all", "-parameters"))
             options.errorprone {
