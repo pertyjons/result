@@ -56,8 +56,8 @@ public interface JsonCodec {
    * Parses {@code json} into an instance of {@code type}. This is the single method an
    * implementation provides; callers use the typed {@link #decode(String, Class)} and {@link
    * #decode(String, TypeRef)} instead. {@code type} is either a {@link Class} or a parameterized
-   * type captured by a {@link TypeRef}. The JSON literal {@code null} has no {@code Ok}
-   * representation and must be reported as an {@code Err}; {@link #attempt(Callable)} does this.
+   * type captured by a {@link TypeRef}. A Java null result must be reported as an
+   * {@code Err}, as in {@link #attempt(Callable)}. A non-null representation of JSON null is valid.
    *
    * @param json the JSON text, never null
    * @param type the target type, never null
@@ -156,8 +156,8 @@ public interface JsonCodec {
 
   /**
    * Runs a throwing library call and captures the outcome: a thrown {@link Exception} becomes
-   * {@code Err(CodecError.of(exception))}, a {@code null} result, which is what libraries return
-   * for the JSON literal {@code null}, becomes an {@code Err} with a message and no cause, and
+   * {@code Err(CodecError.of(exception))}, a Java {@code null} result
+   * becomes an {@code Err} with a message and no cause, and
    * anything else becomes {@code Ok(value)}. {@link Error}s are not caught. If the call throws
    * {@link InterruptedException} the thread's interrupt flag is restored.
    *

@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Clients with a base URL reject other origins by default. Use `allowCrossOrigin()` only for
+  trusted targets. All headers still apply and the JDK client controls redirects.
+- HTTP URL validation rejects malformed targets early and omits raw URLs from errors.
+- Release validation checks the tag against every effective Gradle project and publication version.
+
+### Fixed
+
+- Close undelivered HTTP bodies after external future completion and interruption races.
+- Reject missing Result inputs in `map2All` and `map3All` and null callbacks in `ofCallable`
+  and `JsonCodec.attempt`.
+- Preserve path and query data when appending parameters.
+- Keep AssertJ failure messages lazy through transformations and extractions.
+- Correct the `fold` and `HttpError` Javadoc examples and compile them with the tests.
+
 ## [0.1.0] - 2026-09-21
 
 First public release, published to Maven Central under the group `io.github.pertyjons`:
