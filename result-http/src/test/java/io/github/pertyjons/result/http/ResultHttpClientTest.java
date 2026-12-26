@@ -578,6 +578,22 @@ class ResultHttpClientTest {
     }
 
     @Test
+    void attemptDistinguishesMissingCallbackFromThrownExceptions() {
+      assertThatThrownBy(() -> JsonCodec.attempt(null)).isInstanceOf(NullPointerException.class);
+      var npe = new NullPointerException();
+      assertThat(JsonCodec.attempt(() -> { throw npe; })).hasError(CodecError.of(npe));
+      var fatal = new AssertionError();
+      assertThatThrownBy(() -> JsonCodec.attempt(() -> { throw fatal; })).isSameAs(fatal);
+      try {
+        var interrupted = new InterruptedException();
+        assertThat(JsonCodec.attempt(() -> { throw interrupted; })).hasError(CodecError.of(interrupted));
+        assertThat(Thread.currentThread().isInterrupted()).isTrue();
+      } finally {
+        Thread.interrupted();
+      }
+    }
+
+    @Test
     void attemptCapturesExceptionsNullAndValues() {
       assertThat(JsonCodec.attempt(() -> "x")).hasValue("x");
       assertThat(JsonCodec.attempt(() -> null)).hasError(CodecError.of("JSON codec produced null"));

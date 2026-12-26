@@ -814,7 +814,7 @@ public sealed interface Result<T, E> {
    * @param <T> the success value type
    * @param callable the operation to run, must not return null
    * @return {@code Ok(result)} or {@code Err(exception)}
-   * @throws NullPointerException if {@code callable} returns null
+   * @throws NullPointerException if {@code callable} is null or returns null
    */
   static <T> Result<T, Exception> ofCallable(Callable<? extends T> callable) {
     return ofCallable(callable, Function.identity());
@@ -835,10 +835,11 @@ public sealed interface Result<T, E> {
    * @param callable the operation to run, must not return null
    * @param errorMapper converts the caught exception to an error value, must not return null
    * @return {@code Ok(result)} or {@code Err(errorMapper.apply(exception))}
-   * @throws NullPointerException if {@code callable} or {@code errorMapper} returns null
+   * @throws NullPointerException if the callable is null or either function returns null
    */
   static <T, E> Result<T, E> ofCallable(
       Callable<? extends T> callable, Function<? super Exception, ? extends E> errorMapper) {
+    requireNonNull(callable, "callable must not be null");
     T value;
     try {
       value = callable.call();
@@ -869,8 +870,7 @@ public sealed interface Result<T, E> {
    * @param errorMapper converts the caught exception to an error value, must not return null
    * @param errorClass witness for {@code E}, must not be null
    * @return {@code Ok(result)} or {@code Err(errorMapper.apply(exception))}
-   * @throws NullPointerException if {@code errorClass} is null, or {@code callable} or {@code
-   *     errorMapper} returns null
+   * @throws NullPointerException if the callable or errorClass is null or either function returns null
    */
   static <T, E> Result<T, E> ofCallable(
       Callable<? extends T> callable,
@@ -978,14 +978,14 @@ public sealed interface Result<T, E> {
    * @param rb second Result
    * @param f combines the two success values, must not return null
    * @return {@code Ok(f(a, b))} when both succeed, otherwise every error as an immutable list
-   * @throws NullPointerException if {@code f} returns null
+   * @throws NullPointerException if any Result is null or {@code f} returns null
    */
   static <A, B, R, E> Result<R, List<E>> map2All(
       Result<? extends A, ? extends E> ra,
       Result<? extends B, ? extends E> rb,
       BiFunction<? super A, ? super B, ? extends R> f) {
-    Result<A, E> a = narrow(ra);
-    Result<B, E> b = narrow(rb);
+    Result<A, E> a = narrow(requireNonNull(ra, "ra must not be null"));
+    Result<B, E> b = narrow(requireNonNull(rb, "rb must not be null"));
     if (a instanceof Ok<A, E>(var valueA) && b instanceof Ok<B, E>(var valueB)) {
       return ok(f.apply(valueA, valueB));
     }
@@ -1019,16 +1019,16 @@ public sealed interface Result<T, E> {
    * @param rc third Result
    * @param f combines the three success values, must not return null
    * @return {@code Ok(f(a, b, c))} when all succeed, otherwise every error as an immutable list
-   * @throws NullPointerException if {@code f} returns null
+   * @throws NullPointerException if any Result is null or {@code f} returns null
    */
   static <A, B, C, R, E> Result<R, List<E>> map3All(
       Result<? extends A, ? extends E> ra,
       Result<? extends B, ? extends E> rb,
       Result<? extends C, ? extends E> rc,
       TriFunction<? super A, ? super B, ? super C, ? extends R> f) {
-    Result<A, E> a = narrow(ra);
-    Result<B, E> b = narrow(rb);
-    Result<C, E> c = narrow(rc);
+    Result<A, E> a = narrow(requireNonNull(ra, "ra must not be null"));
+    Result<B, E> b = narrow(requireNonNull(rb, "rb must not be null"));
+    Result<C, E> c = narrow(requireNonNull(rc, "rc must not be null"));
     if (a instanceof Ok<A, E>(var valueA)
         && b instanceof Ok<B, E>(var valueB)
         && c instanceof Ok<C, E>(var valueC)) {

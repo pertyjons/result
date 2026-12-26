@@ -163,9 +163,11 @@ public interface JsonCodec {
    *
    * @param <T> the value type
    * @param call the library call; a null result is reported as an Err rather than returned
+   * @throws NullPointerException if the callable itself is null
    * @return the outcome as a Result
    */
   static <T> Result<T, CodecError> attempt(Callable<? extends T> call) {
+    java.util.Objects.requireNonNull(call, "call must not be null");
     T value;
     try {
       value = call.call();
