@@ -42,6 +42,13 @@ class RequestUrlsTest {
   }
 
   @Test
+  void explainsHowToDisambiguateAColonInTheFirstSegment() {
+    assertThatThrownBy(() -> api.get("users:batch?secret"))
+        .hasMessageContaining("Prefix relative paths").hasMessageNotContaining("secret");
+    assertThat(api.get("/users:batch").toHttpRequest().uri().getPath()).isEqualTo("/v1/users:batch");
+  }
+
+  @Test
   void comparesExpandedHostAndKeepsNetworkPathsRelative() {
     assertThatThrownBy(() -> api.get("https://{host}/", "other.test"))
         .isInstanceOf(IllegalArgumentException.class);

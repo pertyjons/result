@@ -41,7 +41,8 @@ import java.util.regex.Pattern;
  *
  * <ol>
  *   <li><b>Configure a client.</b> Start from {@link #DEFAULT} or one of the {@code create}
- *       factories and derive specialised instances with {@link #baseUrl}, {@link #header}, {@link
+ *       factories and derive specialised instances with {@link #baseUrl}, {@link #allowCrossOrigin},
+ *       {@link #header}, {@link
  *       #timeout}, {@link #deadline(Duration)}, {@link #maxErrorBodyBytes(int)}, {@link
  *       #successWhen}, {@link #codec}, {@link #observe} and {@link #client}. Every such call
  *       returns a new instance; the original is untouched, so a shared constant can be refined per
@@ -72,8 +73,8 @@ import java.util.regex.Pattern;
  *
  * <p><b>What is an error and what is a bug.</b> Anything that depends on the network or the server
  * becomes an {@link HttpError}: connection failures, timeouts, interruption, rejected status codes
- * and undecodable bodies. Anything the programmer controls throws instead: a relative path without
- * a base URL, a path template whose placeholder count does not match its arguments, a JSON method
+ * and undecodable bodies. Anything the programmer controls throws instead: an invalid URL, a disallowed origin,
+ * a relative path without a base URL, a path template whose placeholder count does not match its arguments, a JSON method
  * without a configured {@link JsonCodec}.
  *
  * <p><b>Division of responsibility with {@link HttpClient}.</b> Settings that the JDK client owns,
@@ -442,7 +443,8 @@ public final class ResultHttpClient {
    * Starts a {@code GET} request.
    *
    * @param path a path relative to the base URL, or an absolute URL; may contain {@code {name}}
-   *     placeholders that are filled positionally from {@code pathArgs}
+   *     placeholders that are filled positionally from {@code pathArgs}. Start a relative path
+   *     with a slash if its first segment contains a colon, for example {@code /users:batch}
    * @param pathArgs values for the placeholders, URL-encoded with {@code toString()}
    * @return the request, ready to send or refine
    * @throws IllegalArgumentException if the placeholder count does not match {@code pathArgs}, or

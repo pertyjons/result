@@ -45,8 +45,11 @@ record RequestUrls(Optional<URI> base, boolean allowCrossOrigin) {
       // Both the JDK exception and its cause include the raw URL.
       throw new IllegalArgumentException("Malformed HTTP URL");
     }
-    if (!("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
-        || uri.getHost() == null || uri.getRawAuthority().endsWith(":")
+    if (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme())) {
+      throw new IllegalArgumentException(
+          "Expected an absolute HTTP(S) URL. Prefix relative paths containing ':' with '/'");
+    }
+    if (uri.getHost() == null || uri.getRawAuthority().endsWith(":")
         || uri.getPort() == 0 || uri.getPort() > 65535) {
       throw new IllegalArgumentException("Expected an absolute HTTP(S) URL with a valid host and port");
     }
