@@ -750,7 +750,7 @@ assertThat(lookup("42")).as("user lookup").map(User::name).hasValue("Alice");
 // on failure: [user lookup] Expected Result to contain value <Alice> but was <Bob>
 ```
 
-This is guaranteed by [`ResultAssertTest.PreservesAssertionState`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertTest.java#L734).
+This is guaranteed by [`ResultAssertTest.PreservesAssertionState`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertTest.java#L737).
 
 **Test side effects and short-circuiting together.** A fake collaborator that records calls lets one test verify both the outcome and that nothing unnecessary happened:
 

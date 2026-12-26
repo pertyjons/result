@@ -5,10 +5,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.pertyjons.result.Result;
+import org.assertj.core.api.AbstractAssert;
 import org.assertj.core.api.Condition;
 import org.assertj.core.presentation.StandardRepresentation;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 @SuppressWarnings("java:S5778")
 class ResultAssertTest {
@@ -760,32 +763,46 @@ class ResultAssertTest {
           .hasMessage("rate 100% " + System.lineSeparator());
     }
 
-    @Test
-    void downstreamOverridesRespectAssertJMessageKinds() {
-      for (boolean extract : new boolean[] {false, true}) {
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void downstreamOverridesRespectAssertJMessageKinds(boolean ok, boolean extract) {
+      Result<String, String> result = ok ? Result.ok("ok") : Result.error("bad");
+      for (boolean alias : new boolean[] {false, true}) {
         for (boolean supplier : new boolean[] {false, true}) {
-          var plain = assertThat(Result.ok("ok"));
-          var text = assertThat(Result.ok("ok")).withFailMessage("before");
-          var lazy = assertThat(Result.ok("ok")).overridingErrorMessage(() -> "before");
+          var plain = assertThat(result);
+          var text = assertThat(result).withFailMessage("before");
+          var lazy = assertThat(result).overridingErrorMessage(() -> "before");
           for (var parent : java.util.List.of(plain, text, lazy)) {
-            org.assertj.core.api.AbstractAssert<?, ?> child =
-                extract ? parent.extractingValue() : parent.map(String::trim);
-            Runnable override = () -> {
-              if (supplier) {
-                child.withFailMessage(() -> "after");
-              } else {
-                child.overridingErrorMessage("after");
-              }
-            };
-            if ((supplier && parent == text) || (!supplier && parent == lazy)) {
-              assertThatThrownBy(override::run).isInstanceOf(IllegalStateException.class);
+            AbstractAssert<?, ?> child;
+            if (extract) {
+              child = ok ? parent.extractingValue() : parent.extractingError();
             } else {
-              override.run();
+              child = ok ? parent.map(String::trim) : parent.mapError(String::trim);
+            }
+            if ((supplier && parent == text) || (!supplier && parent == lazy)) {
+              assertThatThrownBy(() -> override(child, alias, supplier))
+                  .isInstanceOf(IllegalStateException.class);
+            } else {
+              override(child, alias, supplier);
               assertThatThrownBy(child::isNull).isInstanceOf(AssertionError.class)
                   .hasMessageContaining("after");
             }
           }
         }
+      }
+    }
+
+    private void override(AbstractAssert<?, ?> child, boolean alias, boolean supplier) {
+      if (alias) {
+        if (supplier) {
+          child.withFailMessage(() -> "after");
+        } else {
+          child.withFailMessage("after");
+        }
+      } else if (supplier) {
+        child.overridingErrorMessage(() -> "after");
+      } else {
+        child.overridingErrorMessage("after");
       }
     }
 
