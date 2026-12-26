@@ -30,6 +30,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class ResultHttpClientTest {
 
@@ -206,6 +208,27 @@ class ResultHttpClientTest {
       server.record("/search", 200, "");
       api.get("/search?x=1").query("y", 2).send();
       assertThat(server.last.get().query()).isEqualTo("x=1&y=2");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "/a&, /a&?q=42",
+        "/a&#part?x, /a&?q=42#part?x",
+        "/a?, /a?q=42",
+        "/a?x=1&, /a?x=1&q=42",
+        "/a?x=?, /a?x=?&q=42",
+        "/a%26?q=1#part, /a%26?q=1&q=42#part"
+    })
+    void querySeparatorDependsOnTheFirstQuestionMark(String path, String expected) {
+      assertThat(api.get(path).query("q", 42).toHttpRequest().uri().toString())
+          .isEqualTo(server.url() + expected);
+    }
+
+    @Test
+    void repeatedParametersPreserveOrderBeforeFragment() {
+      var request = api.get("/a?x=1&#part").query("q", 42).query("k", 1).query("q", 43);
+      assertThat(request.toHttpRequest().uri().toString())
+          .isEqualTo(server.url() + "/a?x=1&q=42&k=1&q=43#part");
     }
 
     @Test

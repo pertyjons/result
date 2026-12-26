@@ -996,10 +996,13 @@ public final class ResultHttpClient {
       int fragmentStart = url.indexOf('#');
       String beforeFragment = fragmentStart < 0 ? url : url.substring(0, fragmentStart);
       String fragment = fragmentStart < 0 ? "" : url.substring(fragmentStart);
-      String separator =
-          beforeFragment.endsWith("?") || beforeFragment.endsWith("&")
-              ? ""
-              : beforeFragment.contains("?") ? "&" : "?";
+      int start = beforeFragment.indexOf('?');
+      String separator;
+      if (start < 0) {
+        separator = "?";
+      } else {
+        separator = start == beforeFragment.length() - 1 || beforeFragment.endsWith("&") ? "" : "&";
+      }
       return beforeFragment + separator + String.join("&", query) + fragment;
     }
 
