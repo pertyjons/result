@@ -89,7 +89,6 @@ public final class ResultHttpClient {
   private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(10);
   private static final IntPredicate DEFAULT_SUCCESS = status -> status >= 200 && status < 300;
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^/{}]*}");
-  private static final Pattern ABSOLUTE_URL = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*://.*");
 
   /**
    * A shared client built on {@link HttpClient#newHttpClient()}: no base URL, no default headers, a
@@ -104,7 +103,7 @@ public final class ResultHttpClient {
   public static final ResultHttpClient DEFAULT = create();
 
   private final HttpClient client;
-  private final Optional<URI> baseUrl;
+  private final RequestUrls urls;
   private final Map<String, String> headers;
   private final Duration timeout;
   private final IntPredicate successWhen;
@@ -115,7 +114,7 @@ public final class ResultHttpClient {
 
   private ResultHttpClient(
       HttpClient client,
-      Optional<URI> baseUrl,
+      RequestUrls urls,
       Map<String, String> headers,
       Duration timeout,
       IntPredicate successWhen,
@@ -124,7 +123,7 @@ public final class ResultHttpClient {
       Duration deadline,
       int maxErrorBodyBytes) {
     this.client = client;
-    this.baseUrl = baseUrl;
+    this.urls = urls;
     this.headers = headers;
     this.timeout = timeout;
     this.successWhen = successWhen;
@@ -158,7 +157,7 @@ public final class ResultHttpClient {
     requireNonNull(client, "client must not be null");
     return new ResultHttpClient(
         client,
-        Optional.empty(),
+        new RequestUrls(Optional.empty(), false),
         emptyHeaders(),
         DEFAULT_TIMEOUT,
         DEFAULT_SUCCESS,
@@ -203,36 +202,25 @@ public final class ResultHttpClient {
    */
   public ResultHttpClient client(HttpClient client) {
     requireNonNull(client, "client must not be null");
-    return new ResultHttpClient(client, baseUrl, headers, timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
+    return new ResultHttpClient(client, urls, headers, timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
   }
 
   /**
    * Returns a copy that resolves relative paths against {@code baseUrl}. Trailing slashes on the
    * base and leading slashes on paths are normalised, so {@code "https://h/api/"} and {@code
-   * "https://h/api"} behave the same. Absolute URLs passed to {@link #get} and friends ignore the
-   * base.
+   * "https://h/api"} behave the same. Absolute URLs replace the base path and must match its
+   * scheme, host and effective port unless {@link #allowCrossOrigin()} was selected.
    *
    * @param baseUrl an absolute URL such as {@code https://api.example.com/v1}, must not be null
    * @return a new client
-   * @throws IllegalArgumentException if {@code baseUrl} is not an absolute URL or contains a query
+   * @throws IllegalArgumentException if {@code baseUrl} is not a valid absolute HTTP(S) URL or contains a query
    *     or fragment
    */
   public ResultHttpClient baseUrl(String baseUrl) {
     requireNonNull(baseUrl, "baseUrl must not be null");
-    if (!ABSOLUTE_URL.matcher(baseUrl).matches()) {
-      throw new IllegalArgumentException(
-          "baseUrl must be absolute, e.g. https://host/path: " + baseUrl);
-    }
-    URI parsed = URI.create(baseUrl);
-    if (parsed.getRawQuery() != null) {
-      throw new IllegalArgumentException("baseUrl must not contain a query: " + baseUrl);
-    }
-    if (parsed.getRawFragment() != null) {
-      throw new IllegalArgumentException("baseUrl must not contain a fragment: " + baseUrl);
-    }
     return new ResultHttpClient(
         client,
-        Optional.of(URI.create(stripTrailingSlash(baseUrl))),
+        urls.withBase(baseUrl),
         headers,
         timeout,
         successWhen,
@@ -240,6 +228,19 @@ public final class ResultHttpClient {
         observer,
         deadline,
         maxErrorBodyBytes);
+  }
+
+  /**
+   * Allows absolute request URLs with a different origin from the configured base, including
+   * HTTPS to HTTP. All default headers, including credentials, still apply. Prefer separate
+   * clients for unrelated services. Without a base, any valid absolute HTTP(S) URL is allowed.
+   * This setting applies only to initial targets. The JDK client controls redirects.
+   *
+   * @return a client that also permits other origins, leaving the original unchanged
+   */
+  public ResultHttpClient allowCrossOrigin() {
+    return new ResultHttpClient(client, new RequestUrls(urls.base(), true), headers, timeout,
+        successWhen, codec, observer, deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -255,7 +256,7 @@ public final class ResultHttpClient {
     requireNonNull(name, "name must not be null");
     requireNonNull(value, "value must not be null");
     return new ResultHttpClient(
-        client, baseUrl, with(headers, name, value), timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
+        client, urls, with(headers, name, value), timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -270,7 +271,7 @@ public final class ResultHttpClient {
     copy.putAll(headers);
     copy.remove(name);
     return new ResultHttpClient(
-        client, baseUrl, Collections.unmodifiableMap(copy), timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
+        client, urls, Collections.unmodifiableMap(copy), timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -284,7 +285,7 @@ public final class ResultHttpClient {
    */
   public ResultHttpClient timeout(Duration timeout) {
     return new ResultHttpClient(
-        client, baseUrl, headers, requirePositive(timeout), successWhen, codec, observer, deadline, maxErrorBodyBytes);
+        client, urls, headers, requirePositive(timeout), successWhen, codec, observer, deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -297,7 +298,7 @@ public final class ResultHttpClient {
    */
   public ResultHttpClient successWhen(IntPredicate successWhen) {
     requireNonNull(successWhen, "successWhen must not be null");
-    return new ResultHttpClient(client, baseUrl, headers, timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
+    return new ResultHttpClient(client, urls, headers, timeout, successWhen, codec, observer, deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -311,7 +312,7 @@ public final class ResultHttpClient {
    */
   public ResultHttpClient codec(JsonCodec codec) {
     requireNonNull(codec, "codec must not be null");
-    return new ResultHttpClient(client, baseUrl, headers, timeout, successWhen, Optional.of(codec), observer, deadline, maxErrorBodyBytes);
+    return new ResultHttpClient(client, urls, headers, timeout, successWhen, Optional.of(codec), observer, deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -332,7 +333,7 @@ public final class ResultHttpClient {
   public ResultHttpClient observe(Consumer<HttpObservation> observer) {
     requireNonNull(observer, "observer must not be null");
     return new ResultHttpClient(
-        client, baseUrl, headers, timeout, successWhen, codec, Optional.of(observer), deadline, maxErrorBodyBytes);
+        client, urls, headers, timeout, successWhen, codec, Optional.of(observer), deadline, maxErrorBodyBytes);
   }
 
   /**
@@ -346,7 +347,7 @@ public final class ResultHttpClient {
    * @throws IllegalArgumentException if {@code deadline} is zero or negative
    */
   public ResultHttpClient deadline(Duration deadline) {
-    return new ResultHttpClient(client, baseUrl, headers, timeout, successWhen, codec, observer,
+    return new ResultHttpClient(client, urls, headers, timeout, successWhen, codec, observer,
         requirePositive(deadline, "deadline"), maxErrorBodyBytes);
   }
 
@@ -359,7 +360,7 @@ public final class ResultHttpClient {
    * @throws IllegalArgumentException if {@code bytes} is negative
    */
   public ResultHttpClient maxErrorBodyBytes(int bytes) {
-    return new ResultHttpClient(client, baseUrl, headers, timeout, successWhen, codec, observer,
+    return new ResultHttpClient(client, urls, headers, timeout, successWhen, codec, observer,
         deadline, requireNonNegative(bytes));
   }
 
@@ -405,7 +406,7 @@ public final class ResultHttpClient {
    * @return the base URL, or empty
    */
   public Optional<URI> baseUrl() {
-    return baseUrl;
+    return urls.base();
   }
 
   /**
@@ -445,7 +446,7 @@ public final class ResultHttpClient {
    * @param pathArgs values for the placeholders, URL-encoded with {@code toString()}
    * @return the request, ready to send or refine
    * @throws IllegalArgumentException if the placeholder count does not match {@code pathArgs}, or
-   *     the path is relative and no base URL is set
+   *     the path is relative without a base, invalid or disallowed by the base origin
    */
   public Request get(String path, Object... pathArgs) {
     return new RequestSpec(this, "GET", resolve(path, pathArgs), BodyPublishers.noBody());
@@ -534,16 +535,7 @@ public final class ResultHttpClient {
   private String resolve(String path, Object... pathArgs) {
     requireNonNull(path, "path must not be null");
     requireNonNull(pathArgs, "pathArgs must not be null");
-    String filled = fillTemplate(path, pathArgs);
-    if (ABSOLUTE_URL.matcher(filled).matches()) {
-      return filled;
-    }
-    URI base =
-        baseUrl.orElseThrow(
-            () ->
-                new IllegalArgumentException(
-                    "path is relative and no baseUrl is configured: " + path));
-    return filled.isEmpty() ? base.toString() : base + "/" + stripLeadingSlash(filled);
+    return urls.resolve(fillTemplate(path, pathArgs));
   }
 
   private static String fillTemplate(String template, Object[] args) {
@@ -553,14 +545,14 @@ public final class ResultHttpClient {
     while (matcher.find()) {
       if (index >= args.length) {
         throw new IllegalArgumentException(
-            "path template has more placeholders than arguments: " + template);
+            "path template has more placeholders than arguments");
       }
       Object arg = requireNonNull(args[index++], "pathArgs must not contain null");
       matcher.appendReplacement(out, Matcher.quoteReplacement(encodeSegment(arg.toString())));
     }
     if (index < args.length) {
       throw new IllegalArgumentException(
-          "path template has fewer placeholders than arguments: " + template);
+          "path template has fewer placeholders than arguments");
     }
     matcher.appendTail(out);
     return out.toString();
@@ -572,14 +564,6 @@ public final class ResultHttpClient {
 
   private static String encodeQuery(String value) {
     return URLEncoder.encode(value, UTF_8);
-  }
-
-  private static String stripTrailingSlash(String s) {
-    return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
-  }
-
-  private static String stripLeadingSlash(String s) {
-    return s.startsWith("/") ? s.substring(1) : s;
   }
 
   private static Map<String, String> with(Map<String, String> headers, String name, String value) {

@@ -161,9 +161,10 @@ class ResultHttpClientTest {
     }
 
     @Test
-    void absoluteUrlIgnoresBase() {
+    void explicitOptInAllowsAnotherOrigin() {
       server.record("/direct", 200, "");
       ResultHttpClient.DEFAULT
+          .allowCrossOrigin()
           .baseUrl("https://example.invalid")
           .get(server.url() + "/direct")
           .send();

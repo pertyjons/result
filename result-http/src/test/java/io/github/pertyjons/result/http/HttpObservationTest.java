@@ -171,7 +171,7 @@ class HttpObservationTest {
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void observesTransportErrorsWithoutAStatus(boolean async) throws Exception {
-    var request = api.get("http://127.0.0.1:1/");
+    var request = api.allowCrossOrigin().get("http://127.0.0.1:1/");
     assertThat(send(request, async)).hasErrorInstanceOf(HttpError.Transport.class);
     var event = event();
     assertThat(event.outcome()).isEqualTo(Outcome.TRANSPORT);
