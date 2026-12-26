@@ -377,8 +377,100 @@ class HttpObservationTest {
     }
   }
 
+  private static final class CountingStream extends java.io.ByteArrayInputStream {
+    final AtomicInteger closes = new AtomicInteger();
+    final CountDownLatch closed = new CountDownLatch(1);
+
+    CountingStream() {
+      super(new byte[0]);
+    }
+
+    @Override
+    public void close() throws java.io.IOException {
+      closes.incrementAndGet();
+      closed.countDown();
+      throw new java.io.IOException("cleanup failed");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void externalCompletionClosesOnlyTheUndeliveredResponse(boolean timeout) throws Exception {
+    server.record("/other", 200, "");
+    var supplied = new CountingStream();
+    var replacement = ResultHttpClient.DEFAULT.get(server.url() + "/other")
+        .send(BodyHandlers.replacing(supplied));
+    assertThat(replacement).isOk();
+    var release = gatedResponse("/late", "late");
+    var late = new CountingStream();
+    var future = api.get("/late").sendAsync(BodyHandlers.replacing(late));
+    try {
+      if (timeout) {
+        future.orTimeout(50, TimeUnit.MILLISECONDS);
+        assertThatThrownBy(() -> future.get(5, TimeUnit.SECONDS))
+            .isInstanceOf(ExecutionException.class).hasCauseInstanceOf(java.util.concurrent.TimeoutException.class);
+      } else {
+        assertThat(future.complete(replacement)).isTrue();
+      }
+      assertThat(event().outcome()).isEqualTo(timeout ? Outcome.EXCEPTION : Outcome.SUCCESS);
+    } finally {
+      release.countDown();
+    }
+    assertThat(late.closed.await(5, TimeUnit.SECONDS)).isTrue();
+    assertThat(late.closes.get()).isOne();
+    assertThat(supplied.closes.get()).isZero();
+    assertThat(events).isEmpty();
+    if (timeout) {
+      assertThatThrownBy(future::join).hasCauseInstanceOf(java.util.concurrent.TimeoutException.class);
+    } else {
+      assertThat(future.join()).isSameAs(replacement);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void interruptedWaitClosesResponseThatWinsInnerCancellation(boolean deadline) throws Exception {
+    server.record("/race", 200, "ok");
+    var waiting = new CountDownLatch(1);
+    var client = new FailingClient() {
+      @Override
+      public <T> CompletableFuture<HttpResponse<T>> sendAsync(
+          HttpRequest request, HttpResponse.BodyHandler<T> handler) {
+        var response = ResultHttpClient.DEFAULT.client().sendAsync(request, handler)
+            .orTimeout(5, TimeUnit.SECONDS).join();
+        return new CompletableFuture<>() {
+          @Override
+          public HttpResponse<T> get() throws InterruptedException, ExecutionException {
+            waiting.countDown();
+            return super.get();
+          }
+
+          @Override
+          public boolean cancel(boolean interrupt) {
+            complete(response);
+            return false;
+          }
+        };
+      }
+    };
+    var stream = new CountingStream();
+    var request = api.client(client).get("/race");
+    var future = (deadline ? request.deadline(Duration.ofSeconds(1)) : request)
+        .sendAsync(BodyHandlers.replacing(stream));
+    assertThat(waiting.await(5, TimeUnit.SECONDS)).isTrue();
+    if (deadline) {
+      assertThat(future.get(5, TimeUnit.SECONDS)).hasErrorInstanceOf(HttpError.Timeout.class);
+    } else {
+      assertThat(future.cancel(true)).isTrue();
+      assertThat(future).isCancelled();
+    }
+    assertThat(stream.closed.await(5, TimeUnit.SECONDS)).isTrue();
+    assertThat(stream.closes.get()).isOne();
+    assertThat(event().outcome()).isEqualTo(deadline ? Outcome.TIMEOUT : Outcome.CANCELLED);
+  }
+
   // An injected HttpClient can fail before returning a future, unlike network failures.
-  private static final class FailingClient extends HttpClient {
+  private static class FailingClient extends HttpClient {
     private final HttpClient delegate = ResultHttpClient.DEFAULT.client();
 
     @Override

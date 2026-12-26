@@ -1056,7 +1056,15 @@ public final class ResultHttpClient {
       } catch (ExecutionException e) {
         return failed(requireNonNull(e.getCause()));
       } catch (InterruptedException e) {
-        exchange.cancel(true);
+        if (!exchange.cancel(true)) {
+          // A response can win cancellation after get() was interrupted. The worker will
+          // return Interrupted, so this body cannot reach DeadlineExchange.complete.
+          exchange.thenAccept(response -> {
+            if (response.body() instanceof Outcome.Accepted<T>(var body)) {
+              DeadlineExchange.closeUndelivered(body);
+            }
+          });
+        }
         Thread.currentThread().interrupt();
         return Result.error(HttpError.Interrupted.INSTANCE);
       }

@@ -78,16 +78,22 @@ final class DeadlineExchange<T> {
     if (finished.compareAndSet(false, true)) {
       cancelTimer();
       finishTiming.run();
-      result.complete(outcome);
-    } else if (outcome instanceof Result.Ok<T, HttpError>(var value)
-        && value instanceof HttpResponse<?> response
-        && response.body() instanceof AutoCloseable body) {
-      // A streaming response can arrive concurrently with timeout/cancellation. It was never
-      // handed to the caller, so close it here instead of abandoning the connection.
+      // The caller can independently complete the returned future, e.g. with orTimeout.
+      if (result.complete(outcome)) {
+        return;
+      }
+    }
+    if (outcome instanceof Result.Ok<T, HttpError>(HttpResponse<?> response)) {
+      closeUndelivered(response.body());
+    }
+  }
+
+  static void closeUndelivered(@Nullable Object value) {
+    if (value instanceof AutoCloseable body) {
       try {
         body.close();
       } catch (Exception ignored) {
-        // The winning timeout/cancellation must remain the outcome.
+        // Cleanup must preserve the winning outcome.
       }
     }
   }
