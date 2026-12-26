@@ -81,7 +81,10 @@ gradle.projectsEvaluated {
         init.write_text("""
 gradle.projectsEvaluated {
     def guard = rootProject.tasks.getByName("verifyReleaseVersions")
-    assert rootProject.subprojects.size() == 4
+    assert rootProject.subprojects*.name.sort() == [
+        "result", "result-assertj", "result-codec", "result-codec-jackson", "result-http",
+        "result-mqtt", "result-mqtt-hivemq", "result-mqtt-paho-v3", "result-mqtt-paho-v5"
+    ]
     rootProject.subprojects.each { module ->
         ["prepareMavenCentralPublishing", "enableAutomaticMavenCentralPublishing",
          "publishMavenPublicationToMavenCentralRepository"].each { name ->

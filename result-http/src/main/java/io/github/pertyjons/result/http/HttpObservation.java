@@ -2,6 +2,7 @@ package io.github.pertyjons.result.http;
 
 import static java.util.Objects.requireNonNull;
 
+import io.github.pertyjons.result.codec.CodecError;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -57,7 +58,7 @@ public record HttpObservation(
     TIMEOUT,
     /** The synchronous caller was interrupted. */
     INTERRUPTED,
-    /** JSON decoding returned a CodecError. */
+    /** JSON decoding returned a {@link CodecError}. */
     DECODE,
     /** The asynchronous future was cancelled, or the exchange failed with cancellation. */
     CANCELLED,

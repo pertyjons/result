@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.pertyjons.result.Result;
+import io.github.pertyjons.result.codec.CodecError;
+import io.github.pertyjons.result.codec.JsonCodec;
+import io.github.pertyjons.result.codec.TypeRef;
 import io.github.pertyjons.result.http.FakeCodec.Person;
 import io.github.pertyjons.result.http.HttpObservation.Outcome;
 import java.lang.reflect.Type;

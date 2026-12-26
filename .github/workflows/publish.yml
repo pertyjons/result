@@ -30,6 +30,7 @@ jobs:
           distribution: temurin
           java-version: 25
       - uses: gradle/actions/setup-gradle@v6
+      - run: bash .github/scripts/check_mqtt.sh
       - run: ./gradlew build publishAndReleaseToMavenCentral --no-configuration-cache
         env:
           RESULT_RELEASE_VERSION: ${{ steps.validated.outputs.version }}

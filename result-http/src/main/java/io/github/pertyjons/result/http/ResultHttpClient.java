@@ -5,6 +5,9 @@ import static java.util.Objects.requireNonNull;
 
 import io.github.pertyjons.result.Result;
 import io.github.pertyjons.result.Result.Unit;
+import io.github.pertyjons.result.codec.CodecError;
+import io.github.pertyjons.result.codec.JsonCodec;
+import io.github.pertyjons.result.codec.TypeRef;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -54,7 +57,7 @@ import java.util.regex.Pattern;
  *       {@code fold} to the Result, directly or in a future continuation.
  * </ol>
  *
- * <p>The typed JSON requests below require a codec such as {@code result-http-jackson}.
+ * <p>The typed JSON requests below require a codec such as {@code result-codec-jackson}.
  * <pre>{@code
  * static final ResultHttpClient API = ResultHttpClient.DEFAULT
  *     .baseUrl("https://api.example.com")
@@ -592,7 +595,7 @@ public final class ResultHttpClient {
     return codec.orElseThrow(
         () ->
             new IllegalStateException(
-                "No JsonCodec configured. Add result-http-jackson to the classpath or call"
+                "No JsonCodec configured. Add result-codec-jackson to the classpath or call"
                     + " codec(...)"));
   }
 

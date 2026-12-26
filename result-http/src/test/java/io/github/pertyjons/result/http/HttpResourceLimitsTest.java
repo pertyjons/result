@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.pertyjons.result.Result;
+import io.github.pertyjons.result.codec.CodecError;
+import io.github.pertyjons.result.codec.JsonCodec;
 import io.github.pertyjons.result.http.FakeCodec.Person;
 import java.io.ByteArrayInputStream;
 import java.lang.reflect.Type;

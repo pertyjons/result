@@ -1,6 +1,8 @@
 # https://docs.gradle.org/current/userguide/version_catalogs.html#sec::toml-dependencies-format
 
 [versions]
+hivemq = "1.4.2"
+paho = "1.2.5"
 assertj = "3.27.7"
 jackson = "3.3.1"
 jspecify = "1.0.1"
@@ -11,6 +13,9 @@ errorprone = "2.54.0"
 nullaway = "0.14.4"
 
 [libraries]
+hivemq = { module = "com.hivemq:hivemq-mqtt-client", version.ref = "hivemq" }
+paho = { module = "org.eclipse.paho:org.eclipse.paho.client.mqttv3", version.ref = "paho" }
+paho5 = { module = "org.eclipse.paho:org.eclipse.paho.mqttv5.client", version.ref = "paho" }
 assertj-core = { module = "org.assertj:assertj-core", version.ref = "assertj" }
 jackson-databind = { module = "tools.jackson.core:jackson-databind", version.ref = "jackson" }
 jspecify = { module = "org.jspecify:jspecify", version.ref = "jspecify" }

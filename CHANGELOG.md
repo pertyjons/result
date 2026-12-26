@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+### Added
+
+- MQTT publishing with text and binary payloads, typed receipts and errors, deadlines and
+  observations. Choose `result-mqtt-hivemq`, `result-mqtt-paho-v3` or `result-mqtt-paho-v5`.
+  Subscriptions support bounded ordered delivery, cancellation and explicit unsubscribe.
+  JSON uses the shared codec. MQTT 5 clients support correlated requests and responses.
+  Request observations cover the full exchange, including the reply. Decode failures retain
+  validated MQTT metadata for error handling. A matching reply can complete a request before
+  the publish acknowledgement. Use a fresh HiveMQ client and bridge on reconnect.
+  See [MQTT publishing](README.md#mqtt-publishing) for QoS 2 limits.
+
+### Breaking changes
+
+- Moved `JsonCodec`, `CodecError` and `TypeRef` to `io.github.pertyjons.result.codec` in
+  `result-codec`. Recompile consumers and update custom provider descriptors to
+  `META-INF/services/io.github.pertyjons.result.codec.JsonCodec`.
+- Replaced `result-http-jackson` with `result-codec-jackson`. Import
+  `io.github.pertyjons.result.codec.jackson.JacksonCodec` and update JPMS requirements.
+  Add `result-http` explicitly for HTTP use. Jackson no longer pulls it in.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added
@@ -41,6 +63,7 @@ First public release, published to Maven Central under the group `io.github.pert
 
 The API is not yet stable and may change in any 0.x release.
 
-[Unreleased]: https://github.com/pertyjons/result/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/pertyjons/result/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/pertyjons/result/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pertyjons/result/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pertyjons/result/releases/tag/v0.1.0

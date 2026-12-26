@@ -1,6 +1,8 @@
 package io.github.pertyjons.result.http;
 
 import io.github.pertyjons.result.Result;
+import io.github.pertyjons.result.codec.CodecError;
+import io.github.pertyjons.result.codec.JsonCodec;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.util.List;

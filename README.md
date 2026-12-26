@@ -42,6 +42,8 @@ switch (user) {
 - [Type inference and variance](#type-inference-and-variance)
 - [Asynchronous composition with AsyncResult](#asynchronous-composition-with-asyncresult)
 - [Testing effectively with result-assertj](#testing-effectively-with-result-assertj)
+- [MQTT publishing](#mqtt-publishing)
+- [MQTT subscriptions and requests](#mqtt-subscriptions-and-requests)
 - [HTTP with result-http](#http-with-result-http)
   - [Four phases](#four-phases) · [Configuring a client](#configuring-a-client) · [Building a request](#building-a-request) · [Sending](#sending) · [Resource limits](#resource-limits) · [HttpError](#httperror) · [JSON and JsonCodec](#json-and-jsoncodec) · [Errors versus bugs](#errors-versus-bugs)
 - [Logging](#logging)
@@ -68,23 +70,28 @@ The core module depends only on the JDK and the JSpecify annotations.
 
 **Requirements:** Java 25 or later. Building from source needs no local JDK 25: the build uses a Gradle toolchain and downloads one if needed.
 
-The project is a Gradle multi-module build with four artifacts under group `io.github.pertyjons`:
+The project is a Gradle multi-module build with nine artifacts under group `io.github.pertyjons`:
 
 | Module | Artifact | Purpose |
 |---|---|---|
 | [`result`](result) | `io.github.pertyjons:result` | The `Result` type and its operations. Depends on `org.jspecify:jspecify` only. |
 | [`result-assertj`](result-assertj) | `io.github.pertyjons:result-assertj` | AssertJ assertions for `Result`; normally added to the test configuration. |
-| [`result-http`](result-http) | `io.github.pertyjons:result-http` | Fluent, `Result`-returning adapter over the JDK `HttpClient`. Depends on `result` only. |
-| [`result-http-jackson`](result-http-jackson) | `io.github.pertyjons:result-http-jackson` | Jackson 3 `JsonCodec` for `result-http`, auto-discovered when on the classpath. |
+| [`result-http`](result-http) | `io.github.pertyjons:result-http` | Fluent, `Result`-returning adapter over the JDK `HttpClient`. Exposes `result` and `result-codec`. |
+| [`result-codec`](result-codec) | `io.github.pertyjons:result-codec` | Shared `JsonCodec`, `CodecError` and `TypeRef`. |
+| [`result-codec-jackson`](result-codec-jackson) | `io.github.pertyjons:result-codec-jackson` | Jackson 3 `JsonCodec` for standalone use, HTTP or MQTT, auto-discovered when on the classpath. |
+| [`result-mqtt`](result-mqtt) | `io.github.pertyjons:result-mqtt` | MQTT publishing, subscriptions, requests and transport SPI. |
+| [`result-mqtt-hivemq`](result-mqtt-hivemq) | `io.github.pertyjons:result-mqtt-hivemq` | HiveMQ 3.1.1 and 5.0. |
+| [`result-mqtt-paho-v3`](result-mqtt-paho-v3) | `io.github.pertyjons:result-mqtt-paho-v3` | Eclipse Paho 3.1.1. |
+| [`result-mqtt-paho-v5`](result-mqtt-paho-v5) | `io.github.pertyjons:result-mqtt-paho-v5` | Eclipse Paho 5.0. |
 
-Add the modules you need (Gradle Kotlin DSL shown; Maven coordinates are the same):
+**Migrating from 0.2.0** requires recompiling consumers. Move imports of `JsonCodec`, `CodecError` and `TypeRef` from `io.github.pertyjons.result.http` to `io.github.pertyjons.result.codec`. Replace `result-http-jackson` with `result-codec-jackson` and import `io.github.pertyjons.result.codec.jackson.JacksonCodec`. Declare `result-http` explicitly if you used to get it through Jackson. Update JPMS requirements and [custom provider registrations](#json-and-jsoncodec).
 
 ```kotlin
 dependencies {
-    implementation("io.github.pertyjons:result:0.2.0")
-    implementation("io.github.pertyjons:result-http:0.2.0")          // optional: HTTP client
-    implementation("io.github.pertyjons:result-http-jackson:0.2.0")  // optional: JSON via Jackson 3
-    testImplementation("io.github.pertyjons:result-assertj:0.2.0")
+    implementation("io.github.pertyjons:result:0.3.0")
+    implementation("io.github.pertyjons:result-http:0.3.0")          // optional: HTTP client
+    implementation("io.github.pertyjons:result-codec-jackson:0.3.0")  // optional: JSON via Jackson 3
+    testImplementation("io.github.pertyjons:result-assertj:0.3.0")
 }
 ```
 
@@ -92,11 +99,25 @@ dependencies {
 <dependency>
   <groupId>io.github.pertyjons</groupId>
   <artifactId>result</artifactId>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
 </dependency>
 ```
 
-Each jar declares an `Automatic-Module-Name` matching its base package (`io.github.pertyjons.result`, `io.github.pertyjons.result.assertj`, `io.github.pertyjons.result.http`, `io.github.pertyjons.result.http.jackson`), so the modules can be required from a `module-info.java`.
+Each jar declares an `Automatic-Module-Name` matching its base package. The non-MQTT names are (`io.github.pertyjons.result`, `io.github.pertyjons.result.assertj`, `io.github.pertyjons.result.http`, `io.github.pertyjons.result.codec`, `io.github.pertyjons.result.codec.jackson`). MQTT names follow the same convention, for example `io.github.pertyjons.result.mqtt.paho.v5`.
+
+For a named module using HTTP and Jackson, include the runtime modules in `module-info.java`.
+Applications on the classpath can skip this step.
+
+```java
+module demo.api {
+    requires io.github.pertyjons.result;
+    requires io.github.pertyjons.result.http;
+    requires java.net.http;
+    requires io.github.pertyjons.result.codec;
+    requires io.github.pertyjons.result.codec.jackson;
+    requires tools.jackson.databind;
+}
+```
 
 Released versions are listed in [`CHANGELOG.md`](CHANGELOG.md) and on [Maven Central](https://central.sonatype.com/namespace/io.github.pertyjons). The development version lives in [`gradle.properties`](gradle.properties).
 
@@ -654,7 +675,7 @@ assertThat(result).hasValue("hello");
 ### Setup
 
 ```kotlin
-testImplementation("io.github.pertyjons:result-assertj:0.2.0")
+testImplementation("io.github.pertyjons:result-assertj:0.3.0")
 ```
 
 Import the static factory alongside AssertJ's. The two `assertThat` overloads coexist because the parameter types differ:
@@ -788,9 +809,194 @@ assertThat(jobs.stream().map(this::run).collect(Result.toResultAll()))
 
 **Null is handled.** `assertThat((Result<T, E>) null).isOk()` fails with AssertJ's standard `isNotNull` message rather than a `NullPointerException`.
 
+## MQTT publishing
+
+> [!NOTE]
+> This is the first version of the MQTT API and adapters. They may need further refinement.
+> Before using them in production, test your client and broker together, especially how they
+> handle connection loss, timeouts and subscription cleanup.
+
+Add one adapter, for example `implementation("io.github.pertyjons:result-mqtt-hivemq:0.3.0")`.
+It brings the common API and its own client transitively. MQTT dependencies stay outside core and HTTP.
+Use a fresh connection with a clean session, no automatic reconnect and no offline buffering.
+The application owns the connection, authentication, TLS and lifecycle. This example uses a local test broker.
+
+```java
+import com.hivemq.client.mqtt.mqtt5.Mqtt5Client;
+import com.hivemq.client.mqtt.mqtt5.message.connect.Mqtt5Connect;
+import io.github.pertyjons.result.mqtt.*;
+import io.github.pertyjons.result.mqtt.hivemq.HiveMqTransport;
+import java.time.Duration;
+
+var bridge = new MqttTransport();
+var client = Mqtt5Client.builder()
+    .serverHost("127.0.0.1")
+    .addDisconnectedListener(event -> bridge.disconnected(event.getCause()))
+    .buildAsync();
+var connect = Mqtt5Connect.builder().cleanStart(true).sessionExpiryInterval(0).build();
+var ack = client.connect(connect).join();
+try {
+    var mqtt = ResultMqttClient.create(HiveMqTransport.bind(bridge, client, connect, ack))
+        .baseTopic("devices").qos(Qos.AT_LEAST_ONCE).timeout(Duration.ofSeconds(5));
+    var result = mqtt.publish("{id}/status", 42).text("online")
+        .retain(true).operation("device-status").send();
+    result.match(System.out::println, System.err::println);
+} finally {
+    bridge.detachAsync().join();
+    if (client.getState().isConnected()) client.disconnect().join();
+}
+```
+
+For each HiveMQ reconnect, repeat the entire setup with a **new native client and bridge**.
+The disconnect listener captures its bridge when the client is built. Reusing the client with
+a different bridge can leave new subscriptions waiting forever for a disconnect signal.
+
+Use `publish("devices/{id}/status", id)` for templates. Missing or extra arguments fail immediately.
+Use `publishLiteral(topic)` for external topic names that may contain literal braces.
+
+`send()` returns `Result<PublishReceipt, MqttError>`. Use it on application threads only.
+`sendAsync()` returns a `CompletableFuture` for `AsyncResult.from`. Chain dependent sends explicitly.
+QoS 0 confirms local submission only. Higher levels confirm the broker exchange. A timeout after
+handoff, cancellation, interruption or disconnect may leave delivery uncertain. There are no automatic
+application retries. An empty retained `bytes(new byte[0])` clears the retained value.
+Use `sendAsync()` inside native callbacks. Wrap application callback code in
+`MqttTransport.runCallback(() -> ...)` to make accidental blocking sends fail immediately.
+The library cannot identify arbitrary native I/O threads.
+
+Use `observe` with a nonblocking handler and a stable, nonblank `operation` label. Each send or
+request emits one asynchronous observation, including local rejections. For `requestAsync`, the
+observation covers registration through reply. A missing reply yields `ERROR` even if publishing
+succeeded. Set distinct labels for sends and requests. Observations omit topics and payloads.
+
+For Paho install your callback before connecting. Forward connection loss to `bridge.disconnected(cause)`.
+Forward **every** `messageArrived` callback to the adapter for that connection. Both adapters share
+one receiver per connection because Paho 1.2.5 can retain per-filter callbacks after a rejected
+subscription. Without forwarding, subscriptions can succeed while messages go unhandled.
+
+```java
+// Inside the Paho 5 MqttCallback
+@Override
+public void messageArrived(String topic, org.eclipse.paho.mqttv5.common.MqttMessage message) {
+    Paho5Transport.messageArrived(bridge, topic, message);
+}
+```
+
+For Paho 3.1.1 use `Paho3Transport.messageArrived(bridge, topic, message)` with its native message type.
+The method returns true when a filter on this connection owns the topic.
+
+Use the token from the connect action listener’s `onSuccess` callback. Paho 1.2.5 can signal
+`waitForCompletion()` before assigning the client reference. Pass the bridge, client, unchanged
+options and that token to
+`Paho3Transport.bind` or `Paho5Transport.bind`. Pin v3 to `MQTT_VERSION_3_1_1`.
+Await `bridge.detachAsync()` before closing or reconnecting the native client. The bridge
+reserves that client until pending handoffs return. Use a new bridge for each generation.
+See the connection and shutdown examples for [Paho 3.1.1](experiments/mqtt/src/main/java/MqttProbe.java#L234)
+and [Paho 5](experiments/mqtt/src/main/java/Paho5Probe.java#L44).
+
+MQTT 3.1.1 rejects MQTT 5 properties. HiveMQ 5 rejects QoS 2 until final acknowledgement codes
+can be correlated. On Paho 5, QoS 2 requires exclusive access among adapter publishes until native
+completion. A conflicting publish returns `Busy`. Avoid publishing directly on that client.
+See the [broker tests and limits](experiments/mqtt/README.md).
+
+## MQTT subscriptions and requests
+
+Inside the connection's `try` block above, subscribe before publishing. The same code works on
+HiveMQ and Eclipse Paho with MQTT 3.1.1 and 5.0. Add `result-codec-jackson` for JSON discovery
+or pass an existing `JsonCodec` to `mqtt.codec(codec)`. Bytes and text need no JSON provider.
+
+```java
+record Reading(double temperature) {}
+
+var received = new java.util.concurrent.CompletableFuture<Reading>();
+var registration = mqtt.subscribe("+/reading").json(Reading.class)
+    .listenAsync(event -> event.match(
+        message -> received.complete(message.payload()),
+        error -> received.completeExceptionally(new IllegalStateException(error.toString()))));
+var subscription = registration.result().join().orElseThrow();
+try {
+    System.out.println(subscription.grantedQos());
+    mqtt.publish("{id}/reading", 42).json(new Reading(21.5)).send().orElseThrow();
+    System.out.println(received.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join());
+} finally {
+    subscription.unsubscribeAsync().join().orElseThrow();
+}
+```
+
+Use `bytes()`, strict UTF-8 `text()`, `json(Class)` or `json(TypeRef)`. Incoming topics include the
+base prefix. A decode error preserves the topic, QoS, retain flag and MQTT 5 properties while the
+subscription stays active. The error omits the raw payload. If incoming MQTT 5 properties fail
+validation, the adapters keep the payload and replace the entire property set with
+`PublishProperties.EMPTY`. Such messages cannot match a correlated request.
+Missing JSON support returns
+`MqttError.UnsupportedFeature` before sending or subscribing. Encoding failures from a configured
+provider return `MqttError.Encode` before sending. Use one subscription owner per connection.
+Overlapping filters and shared subscriptions are rejected.
+
+- `registration.cancel()` or cancellation of the root `result()` stops a pending registration.
+  Cancelling a derived stage has no effect on the registration. Call `registration.unsubscribeAsync()`
+  to await cleanup, including compensation for a late SUBACK.
+- Handlers run serially per filter on virtual threads. Use `dispatch(executor, errorHook)` for a
+  custom executor and handler exception hook. Use `buffer(count, payloadBytes)` to change the default
+  queue of 256 messages and 4 MiB per filter. This also applies before SUBACK.
+- Native automatic acknowledgement may occur before handler execution. Overflow, process exit or
+  executor rejection can lose messages. Monitor `subscription.termination()` for delivery failures
+  and disconnects. Disconnect, detach and unsubscribe discard queued messages. The native client may
+  have already acknowledged delivery, so those messages may never be redelivered. A handler
+  that has already started can finish.
+- `UnsubscribeReceipt` exposes the optional MQTT 5 reason code. A negative UNSUBACK allows explicit retry. After an uncertain cleanup the filter stays reserved.
+  Inspect `bridge.unresolvedFilters()` after detach for unresolved filters. Reconnect with a
+  fresh clean session and bridge and register desired filters again.
+
+### MQTT 5 request and response
+
+A request reserves a unique child of the **absolute** reply prefix, waits for SUBACK and publishes
+with generated Response Topic and Correlation Data. Run both sides on the same connection inside
+the first example's `try` block. The responder listens on `devices/42/query`. It uses a client
+without a base topic for replies so it can publish to the absolute response topic.
+
+```java
+var replies = mqtt.withoutBaseTopic();
+var responder = mqtt.subscribe("42/query").text()
+    .listenAsync(event -> event.match(message -> {
+        if (message.retained() || !"temperature".equals(message.payload())) return;
+        var properties = message.properties();
+        var topic = properties.responseTopic().orElse("");
+        var key = properties.correlationData();
+        if (!topic.matches("replies/dashboard/[0-9a-f-]{36}") || key.isEmpty()) return;
+
+        replies.publishLiteral(topic).text("21.5").correlationData(key.orElseThrow())
+            .send().match(receipt -> {}, System.err::println);
+    }, System.err::println))
+    .result().join().orElseThrow();
+
+try {
+    var reply = mqtt.publish("42/query").text("temperature")
+        .requestAsync("replies/dashboard").join();
+    reply.match(message -> System.out.println(
+        new String(message.payload(), java.nio.charset.StandardCharsets.UTF_8)), System.err::println);
+} finally {
+    responder.unsubscribeAsync().join().orElseThrow();
+}
+```
+
+The responder restricts replies to its designated topic namespace and echoes the binary
+correlation data. Enforce topic permissions at the broker too. The first matching non-retained
+reply completes the request, even while PUBACK or PUBCOMP is pending. A later publish failure
+cannot replace that reply. A failure that completes the request first still wins.
+
+The internal reply queue has fixed limits of 256 messages and 4 MiB of payloads. A single
+reply larger than 4 MiB or a full queue causes `MqttError.Overflow`. The responder may already
+have performed the requested action. Avoid automatically retrying non-idempotent operations.
+
+The reply subscription requests the selected publish QoS. The broker may
+grant a lower level. Keep the reply prefix outside existing filters, including wildcards, to avoid
+`MqttError.Overlap`. The deadline covers registration, send and response. Up to 64 requests per
+connection can hold a slot, including pending cleanup. An unconfirmed cleanup keeps its slot until a successful late acknowledgement or reconnect. MQTT 3.1.1 returns `UnsupportedFeature` before subscribing.
+
+
 ## HTTP with result-http
 
-[`result-http`](result-http) wraps `java.net.http.HttpClient` in a fluent, immutable API that represents expected outcomes as `Result<..., HttpError>`. It adds no dependency beyond `result` itself. The JSON examples require a codec such as `result-http-jackson`. The entry point is [`ResultHttpClient`](result-http/src/main/java/io/github/pertyjons/result/http/ResultHttpClient.java); failures are the sealed [`HttpError`](result-http/src/main/java/io/github/pertyjons/result/http/HttpError.java).
+[`result-http`](result-http) wraps `java.net.http.HttpClient` in a fluent, immutable API that represents expected outcomes as `Result<..., HttpError>`. It exposes `result-codec` and `result` as API dependencies. The JSON examples require a codec such as `result-codec-jackson`. The entry point is [`ResultHttpClient`](result-http/src/main/java/io/github/pertyjons/result/http/ResultHttpClient.java); failures are the sealed [`HttpError`](result-http/src/main/java/io/github/pertyjons/result/http/HttpError.java).
 
 ```java
 import io.github.pertyjons.result.Result;
@@ -979,7 +1185,7 @@ Result<Person, ApiError> person = API.get("/people/{id}", 42).send(Person.class)
 
 ### JSON and JsonCodec
 
-`result-http` ships no JSON library. It defines [`JsonCodec`](result-http/src/main/java/io/github/pertyjons/result/http/JsonCodec.java), an interface with one decoding method to implement, `Result<Object, CodecError> decode(String, Type)`, plus typed default overloads `decode(String, Class<T>)` and `decode(String, TypeRef<T>)` that return `Result<T, CodecError>` and are what the client calls, and discovers an implementation through `ServiceLoader` when a client is created. Adding [`result-http-jackson`](result-http-jackson) to the classpath registers a Jackson 3 codec, so `ResultHttpClient.DEFAULT` decodes JSON with no configuration. To use a mapper the rest of the application has configured:
+`result-http` discovers a [`JsonCodec`](result-codec/src/main/java/io/github/pertyjons/result/codec/JsonCodec.java) from the shared `result-codec` API through `ServiceLoader` when a client is created. Adding [`result-codec-jackson`](result-codec-jackson) to the classpath registers a Jackson 3 codec, so `ResultHttpClient.DEFAULT` decodes JSON with no configuration. To use a mapper the rest of the application has configured:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder().findAndAddModules().build();
@@ -1008,7 +1214,7 @@ Result<Person, CodecError> one        = codec.decode(personJson, Person.class); 
 Result<List<Person>, CodecError> many = codec.decode(peopleJson, new TypeRef<List<Person>>() {}); // inherited
 ```
 
-To enable discovery, put the provider’s fully qualified class name in `META-INF/services/io.github.pertyjons.result.http.JsonCodec`. The client uses the first provider found. Select one explicitly with `codec(...)` when several are available.
+To enable discovery, put the provider’s fully qualified class name in `META-INF/services/io.github.pertyjons.result.codec.JsonCodec`. The client uses the first provider found. Select one explicitly with `codec(...)` when several are available.
 
 Primitive targets such as `int.class` are supported: the codec receives the requested target and the result is checked against its boxed class (`Integer` for `int`).
 
@@ -1143,12 +1349,12 @@ The build compiles the Javadoc examples for `Result.fold` and `HttpError` as tes
 Publishing uses the [Vanniktech Maven Publish plugin](https://vanniktech.github.io/gradle-maven-publish-plugin/) against the Sonatype Central Portal. Shared POM metadata lives in the root [`build.gradle.kts`](build.gradle.kts). Each module supplies its own `description`.
 
 1. Set `version` in [`gradle.properties`](gradle.properties) to the release version (no `-SNAPSHOT`). Update the Gradle and Maven dependency examples, including AssertJ setup, and remove the development version note. Move the unreleased changes into a dated [changelog](CHANGELOG.md) entry and update the release and comparison links.
-2. Create a GitHub release with tag `v<version>` (for example `v0.2.0`). The [`publish`](.github/workflows/publish.yml) workflow builds, signs and releases all four modules to Maven Central.
+2. Create a GitHub release with tag `v<version>` (for example `v0.3.0`). The [`publish`](.github/workflows/publish.yml) workflow builds, signs and releases all nine modules to Maven Central.
 3. Bump `version` to the next `-SNAPSHOT`.
 
 Before any publish step, [release validation](.github/scripts/validate_release.py) checks that the checked-out `gradle.properties` has a non-snapshot release version and the tag is exactly `v<version>`. Manual workflow dispatch must also target a matching tag; branch dispatch is rejected. A shared concurrency group prevents overlapping publications and does not cancel a running release. The build workflow tests the validator; run those tests locally with `python3 -m unittest discover -s .github/scripts -p 'test_*.py'`.
 
-The workflow passes the validated version to Gradle as `RESULT_RELEASE_VERSION`. The shared `verifyReleaseVersions` task checks all four projects and their Maven publications before any module publishes to Central. Keep one plain `version=value` line without trailing spaces. Release validation rejects escapes and continued lines in properties. After the first build, run `python3 .github/scripts/check_release_guard.py` to test the guard offline without publishing.
+The workflow passes the validated version to Gradle as `RESULT_RELEASE_VERSION`. The shared `verifyReleaseVersions` task checks all nine projects and their Maven publications before any module publishes to Central. Keep one plain `version=value` line without trailing spaces. Release validation rejects escapes and continued lines in properties. After the first build, run `python3 .github/scripts/check_release_guard.py` to test the guard offline without publishing.
 
 The workflow needs these repository secrets: `MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD` (a Central Portal user token), `SIGNING_KEY` (an ASCII-armoured PGP private key) and `SIGNING_KEY_PASSWORD`. `./gradlew publishToMavenLocal` works without any of them. Signing is skipped when no key is configured.
 

@@ -2,6 +2,8 @@ package io.github.pertyjons.result.http;
 
 import static java.util.Objects.requireNonNull;
 
+import io.github.pertyjons.result.codec.CodecError;
+import io.github.pertyjons.result.codec.JsonCodec;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpHeaders;

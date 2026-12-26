@@ -170,7 +170,7 @@ subprojects {
         }
 
         // A stable JPMS name for module-path users, derived from the base package:
-        // result-http-jackson -> io.github.pertyjons.result.http.jackson.
+        // result-codec-jackson -> io.github.pertyjons.result.codec.jackson.
         tasks.named<Jar>("jar") {
             manifest {
                 attributes("Automatic-Module-Name" to automaticModuleName)
