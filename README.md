@@ -4,8 +4,6 @@
 [![Build](https://github.com/pertyjons/result/actions/workflows/build.yml/badge.svg)](https://github.com/pertyjons/result/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**Version note.** This branch documents the upcoming 0.2.0 release. The dependency examples use the published 0.1.0 artifacts. To try the changes locally, run `./gradlew publishToMavenLocal`, enable `mavenLocal()` in your consuming Gradle build and use `0.2.0-SNAPSHOT` for all Result modules.
-
 A Rust-inspired `Result<T, E>` type for Java 25: a sealed sum type that is either `Ok(value)` or `Err(error)`, with a fluent API for transforming, combining and unwrapping explicitly modelled outcomes. Ships with a companion AssertJ module for concise, readable tests and a fluent HTTP client over `java.net.http` that represents expected failures as `Err`.
 
 ```java
@@ -83,10 +81,10 @@ Add the modules you need (Gradle Kotlin DSL shown; Maven coordinates are the sam
 
 ```kotlin
 dependencies {
-    implementation("io.github.pertyjons:result:0.1.0")
-    implementation("io.github.pertyjons:result-http:0.1.0")          // optional: HTTP client
-    implementation("io.github.pertyjons:result-http-jackson:0.1.0")  // optional: JSON via Jackson 3
-    testImplementation("io.github.pertyjons:result-assertj:0.1.0")
+    implementation("io.github.pertyjons:result:0.2.0")
+    implementation("io.github.pertyjons:result-http:0.2.0")          // optional: HTTP client
+    implementation("io.github.pertyjons:result-http-jackson:0.2.0")  // optional: JSON via Jackson 3
+    testImplementation("io.github.pertyjons:result-assertj:0.2.0")
 }
 ```
 
@@ -94,7 +92,7 @@ dependencies {
 <dependency>
   <groupId>io.github.pertyjons</groupId>
   <artifactId>result</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
 </dependency>
 ```
 
@@ -656,7 +654,7 @@ assertThat(result).hasValue("hello");
 ### Setup
 
 ```kotlin
-testImplementation("io.github.pertyjons:result-assertj:0.1.0")
+testImplementation("io.github.pertyjons:result-assertj:0.2.0")
 ```
 
 Import the static factory alongside AssertJ's. The two `assertThat` overloads coexist because the parameter types differ:
@@ -1145,7 +1143,7 @@ The build compiles the Javadoc examples for `Result.fold` and `HttpError` as tes
 Publishing uses the [Vanniktech Maven Publish plugin](https://vanniktech.github.io/gradle-maven-publish-plugin/) against the Sonatype Central Portal. Shared POM metadata lives in the root [`build.gradle.kts`](build.gradle.kts). Each module supplies its own `description`.
 
 1. Set `version` in [`gradle.properties`](gradle.properties) to the release version (no `-SNAPSHOT`). Update the Gradle and Maven dependency examples, including AssertJ setup, and remove the development version note. Move the unreleased changes into a dated [changelog](CHANGELOG.md) entry and update the release and comparison links.
-2. Create a GitHub release with tag `v<version>` (for example `v0.1.0`). The [`publish`](.github/workflows/publish.yml) workflow builds, signs and releases all four modules to Maven Central.
+2. Create a GitHub release with tag `v<version>` (for example `v0.2.0`). The [`publish`](.github/workflows/publish.yml) workflow builds, signs and releases all four modules to Maven Central.
 3. Bump `version` to the next `-SNAPSHOT`.
 
 Before any publish step, [release validation](.github/scripts/validate_release.py) checks that the checked-out `gradle.properties` has a non-snapshot release version and the tag is exactly `v<version>`. Manual workflow dispatch must also target a matching tag; branch dispatch is rejected. A shared concurrency group prevents overlapping publications and does not cancel a running release. The build workflow tests the validator; run those tests locally with `python3 -m unittest discover -s .github/scripts -p 'test_*.py'`.

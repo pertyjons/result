@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
 ### Added
 
 - `ResultHttpClient.allowCrossOrigin()` permits absolute requests to other origins.
@@ -39,5 +41,6 @@ First public release, published to Maven Central under the group `io.github.pert
 
 The API is not yet stable and may change in any 0.x release.
 
-[Unreleased]: https://github.com/pertyjons/result/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/pertyjons/result/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/pertyjons/result/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pertyjons/result/releases/tag/v0.1.0
