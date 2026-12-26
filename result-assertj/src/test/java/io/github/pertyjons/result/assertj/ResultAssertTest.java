@@ -606,6 +606,13 @@ class ResultAssertTest {
   class Map2All {
 
     @Test
+    void rejectsNullSecondResultEvenAfterAnError() {
+      var err = Result.error("first", Integer.class);
+      assertThatThrownBy(() -> assertThat(err).map2All(null, Integer::sum))
+          .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
     void combinesValuesAndStaysInResultAssert() {
       assertThat(Result.ok(1, String.class))
           .map2All(Result.ok(2), Integer::sum)
@@ -630,6 +637,16 @@ class ResultAssertTest {
 
   @Nested
   class Map3All {
+
+    @Test
+    void rejectsEitherNullResultEvenAfterAnError() {
+      var err = Result.error("first", Integer.class);
+      Result.TriFunction<Integer, Integer, Integer, Integer> sum = (a, b, c) -> a + b + c;
+      assertThatThrownBy(() -> assertThat(err).map3All(null, err, sum))
+          .isInstanceOf(NullPointerException.class);
+      assertThatThrownBy(() -> assertThat(err).map3All(err, null, sum))
+          .isInstanceOf(NullPointerException.class);
+    }
 
     @Test
     void combinesValuesAndStaysInResultAssert() {

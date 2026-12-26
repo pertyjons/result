@@ -34,29 +34,29 @@ import java.util.concurrent.Callable;
  * }
  *
  * JsonCodec codec = new GsonCodec();
- * Result<Person, CodecError> one        = codec.decode(json, Person.class);
- * Result<List<Person>, CodecError> many = codec.decode(json, new TypeRef<List<Person>>() {});
+ * Result<Person, CodecError> one        = codec.decode(personJson, Person.class);
+ * Result<List<Person>, CodecError> many = codec.decode(peopleJson, new TypeRef<List<Person>>() {});
  * }</pre>
  *
  * <p>Implementations are discovered through {@link java.util.ServiceLoader} when {@link
  * ResultHttpClient#create()} runs, so registering the class in {@code
- * META-INF/services/io.github.pertyjons.result.http.JsonCodec} makes it the default. A codec can
+ * META-INF/services/io.github.pertyjons.result.http.JsonCodec} makes it eligible for selection. The first provider found is used. A codec can
  * also be set explicitly with {@link ResultHttpClient#codec(JsonCodec)}, which is the way to use a
  * mapper that the rest of the application has configured.
  *
  * <p>The client turns an {@code Err} from {@link #decode} into {@link HttpError.Decode}. For
  * encoding, {@link ResultHttpClient.NeedsBody#tryJson(Object)} keeps the {@code CodecError} while
  * {@link ResultHttpClient.NeedsBody#json(Object)} converts it to an {@link
- * IllegalArgumentException} for callers that prefer a fluent convenience method. Exceptions appear
- * in one place only: inside {@link #attempt(Callable)}, where a library actually threw one.
+ * IllegalArgumentException} for callers that prefer a fluent convenience method. Exceptions that escape a codec
+ * propagate from synchronous sends or complete asynchronous sends exceptionally.
  */
 public interface JsonCodec {
 
   /**
    * Parses {@code json} into an instance of {@code type}. This is the single method an
    * implementation provides; callers use the typed {@link #decode(String, Class)} and {@link
-   * #decode(String, TypeRef)} instead. {@code type} is either a {@link Class} or a parameterized
-   * type captured by a {@link TypeRef}. A Java null result must be reported as an
+   * #decode(String, TypeRef)} instead. {@code type} can be a {@link Class} or a type
+   * captured by a {@link TypeRef}, including a generic array. A Java null result must be reported as an
    * {@code Err}, as in {@link #attempt(Callable)}. A non-null representation of JSON null is valid.
    *
    * @param json the JSON text, never null

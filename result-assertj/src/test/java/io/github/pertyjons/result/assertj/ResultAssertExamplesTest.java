@@ -166,7 +166,7 @@ class ResultAssertExamplesTest {
 
   // ==========================================================================================
   // 2. Validating user input — ensure + sequenceAll to report *every* violation at once,
-  //    and partition for a bulk import. Typical for form handling and CSV imports.
+  //    and toPartitioned for a bulk import. Typical for form handling and CSV imports.
   // ==========================================================================================
 
   @Nested
@@ -237,7 +237,7 @@ class ResultAssertExamplesTest {
     record Transaction(String account, long amountOre) {}
 
     Result<Transaction, String> parseLine(String line) {
-      var fields = line.split(";");
+      var fields = line.split(";", -1);
       return Result.ensure(fields.length == 2, "expected 2 fields but got " + fields.length)
           .flatMap(
               _ ->
@@ -255,12 +255,13 @@ class ResultAssertExamplesTest {
 
     /** Reports every bad line, which is what you want for a user fixing a file by hand. */
     Result<List<Transaction>, List<String>> parseLenient(List<String> lines) {
-      var numbered = new ArrayList<Result<Transaction, String>>();
-      for (int i = 0; i < lines.size(); i++) {
-        var lineNo = i + 1;
-        numbered.add(parseLine(lines.get(i)).mapError(e -> "line %d: %s".formatted(lineNo, e)));
+      record Input(int number, String text) {}
+      var numbered = new ArrayList<Input>();
+      for (String line : lines) {
+        numbered.add(new Input(numbered.size() + 1, line));
       }
-      return Result.sequenceAll(numbered);
+      return Result.traverseAll(numbered, line -> parseLine(line.text())
+          .mapError(e -> "line %d: %s".formatted(line.number(), e)));
     }
 
     @Test
@@ -287,6 +288,12 @@ class ResultAssertExamplesTest {
               List.of(
                   "line 2: amount is not a number: 'twelve'",
                   "line 3: expected 2 fields but got 1"));
+    }
+
+    @Test
+    void trailingEmptyFieldsStillCount() {
+      assertThat(parseLine("SE01;100;")).hasError("expected 2 fields but got 3");
+      assertThat(parseLine("SE01;")).hasError("amount is not a number: ''");
     }
 
     @Test
@@ -342,11 +349,18 @@ class ResultAssertExamplesTest {
             .map(a -> new Account(a.id(), a.balance() - amount, false));
       }
 
+      // Invalid commands violate the caller contract. Account lookup and debit failures
+      // are expected domain errors. Both balances must fit in a long.
       Result<Unit, TransferError> transfer(String from, String to, long amount) {
+        if (from.equals(to) || amount <= 0) {
+          throw new IllegalArgumentException("Expected distinct accounts and a positive amount");
+        }
         return Result.map2(
                 find(from).flatMap(a -> debit(a, amount)),
-                find(to).map(b -> new Account(b.id(), b.balance() + amount, b.frozen())),
-                (debited, credited) -> {
+                find(to),
+                (debited, target) -> {
+                  var credited = new Account(
+                      target.id(), Math.addExact(target.balance(), amount), target.frozen());
                   accounts.put(debited.id(), debited);
                   accounts.put(credited.id(), credited);
                   return Unit.INSTANCE;
@@ -394,6 +408,17 @@ class ResultAssertExamplesTest {
     }
 
     @Test
+    void invalidCommandsAndOverflowLeaveBalancesUntouched() {
+      var bank = new Bank(new Account("A", 100, false), new Account("B", Long.MAX_VALUE, false));
+      var before = Map.copyOf(bank.accounts);
+      assertThatThrownBy(() -> bank.transfer("A", "A", 1)).isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> bank.transfer("A", "B", 0)).isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> bank.transfer("A", "B", -1)).isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> bank.transfer("A", "B", 1)).isInstanceOf(ArithmeticException.class);
+      assertThat(bank.accounts).isEqualTo(before);
+    }
+
+    @Test
     void refusesToOverdrawAndLeavesBalancesUntouched() {
       var bank = new Bank(new Account("A", 100, false), new Account("B", 0, false));
 
@@ -434,7 +459,7 @@ class ResultAssertExamplesTest {
       assertThat(toResponse(bank.transfer("A", "F", 10))).isEqualTo(new Response(204, ""));
       assertThat(toResponse(bank.transfer("F", "A", 10)))
           .isEqualTo(new Response(403, "account F is frozen"));
-      assertThat(toResponse(bank.transfer("A", "A", 500)))
+      assertThat(toResponse(bank.transfer("A", "F", 500)))
           .isEqualTo(new Response(409, "A has 90, requested 500"));
       assertThat(toResponse(bank.transfer("Z", "A", 1)))
           .isEqualTo(new Response(404, "no account Z"));
@@ -561,8 +586,11 @@ class ResultAssertExamplesTest {
 
     /** Re-runs the operation until it succeeds or the attempts are exhausted. */
     <T, E> Result<T, E> retry(int attempts, Supplier<Result<T, E>> operation) {
+      if (attempts < 1) {
+        throw new IllegalArgumentException("Expected at least one attempt");
+      }
       var result = operation.get();
-      for (int attempt = 2; attempt <= attempts && result.isError(); attempt++) {
+      for (int attempt = 1; attempt < attempts && result.isError(); attempt++) {
         result = operation.get();
       }
       return result;
@@ -572,10 +600,15 @@ class ResultAssertExamplesTest {
         List.of(new Job("a", false), new Job("b", true), new Job("c", false), new Job("d", true));
 
     @Test
-    void allOrNothingStopsAtTheFirstFailure() {
-      var result = jobs.stream().map(this::run).collect(Result.toResult());
+    void collectorReportsFirstFailureButStillRunsEveryJob() {
+      var attempted = new ArrayList<String>();
+      var result = jobs.stream().map(job -> {
+        attempted.add(job.id());
+        return run(job);
+      }).collect(Result.toResult());
 
       assertThat(result).hasError("job b failed");
+      assertThat(attempted).containsExactly("a", "b", "c", "d");
     }
 
     @Test
@@ -603,6 +636,12 @@ class ResultAssertExamplesTest {
     }
 
     @Test
+    void invalidRetryLimitNeverRunsTheOperation() {
+      assertThatThrownBy(() -> retry(0, () -> { throw new AssertionError(); }))
+          .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void retrySucceedsOnceTheFlakyOperationDoes() {
       var calls = new AtomicInteger();
       Supplier<Result<String, String>> flaky =
@@ -623,7 +662,7 @@ class ResultAssertExamplesTest {
   }
 
   // ==========================================================================================
-  // 7. A small state machine — Unit-returning commands, ensure for preconditions, chained
+  // 7. A small state machine — commands returning the updated Order, ensure for preconditions, chained
   //    transitions, and match() to dispatch side effects without unwrapping.
   // ==========================================================================================
 

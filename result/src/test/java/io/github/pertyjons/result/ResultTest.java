@@ -326,6 +326,16 @@ class ResultTest {
 
     @Test
     void appliesOnlyTheSelectedFunction() {
+      Result<Integer, String> ok = Result.ok(1);
+      Result<Integer, String> err = Result.error("bad");
+      int value = ok.fold(n -> n, _ -> { throw new AssertionError(); });
+      int length = err.fold(_ -> { throw new AssertionError(); }, String::length);
+      assertThat(value).isEqualTo(1);
+      assertThat(length).isEqualTo(3);
+    }
+
+    @Test
+    void runsJavadocExample() {
       assertThat(FoldExample.lengths()).containsExactly(5, -1);
     }
 
@@ -686,6 +696,14 @@ class ResultTest {
   class Map2 {
 
     @Test
+    void checksForNullOnlyWhenTheLastResultIsReached() {
+      var ok = Result.ok(1, String.class);
+      var err = Result.error("bad", Integer.class);
+      assertThat(Result.map2(err, null, Integer::sum)).hasError("bad");
+      assertThatThrownBy(() -> Result.map2(ok, null, Integer::sum)).isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
     void combinesTwoOkValues() {
       var result = Result.map2(Result.ok(1), Result.ok(2), Integer::sum);
       assertThat(result).hasValue(3);
@@ -716,6 +734,15 @@ class ResultTest {
 
   @Nested
   class Map3 {
+
+    @Test
+    void checksForNullOnlyWhenTheLastResultIsReached() {
+      var ok = Result.ok(1, String.class);
+      var err = Result.error("bad", Integer.class);
+      Result.TriFunction<Integer, Integer, Integer, Integer> sum = (a, b, c) -> a + b + c;
+      assertThat(Result.map3(err, ok, null, sum)).hasError("bad");
+      assertThatThrownBy(() -> Result.map3(ok, ok, null, sum)).isInstanceOf(NullPointerException.class);
+    }
 
     @Test
     void combinesThreeOkValues() {

@@ -145,8 +145,8 @@ public sealed interface Result<T, E> {
    * Transform the success value, leaving errors untouched.
    *
    * <pre>{@code
-   * Result.ok(5).map(n -> n * 2)                          // → Ok(10)
-   * Result.<Integer, String>error("fail").map(n -> n * 2) // → Err("fail")
+   * Result.ok(5).map(n -> n * 2);                          // → Ok(10)
+   * Result.<Integer, String>error("fail").map(n -> n * 2); // → Err("fail")
    * }</pre>
    *
    * @param <U> the new success value type
@@ -165,8 +165,8 @@ public sealed interface Result<T, E> {
    * Transform the error value, leaving successes untouched.
    *
    * <pre>{@code
-   * Result.<String, Integer>error(404).mapError(e -> "HTTP " + e) // → Err("HTTP 404")
-   * Result.ok("hello").mapError(e -> "HTTP " + e)                 // → Ok("hello")
+   * Result.<String, Integer>error(404).mapError(e -> "HTTP " + e); // → Err("HTTP 404")
+   * Result.ok("hello").mapError(e -> "HTTP " + e);                 // → Ok("hello")
    * }</pre>
    *
    * @param <F> the new error value type
@@ -185,7 +185,7 @@ public sealed interface Result<T, E> {
    * Transform both variants in a single call.
    *
    * <pre>{@code
-   * result.mapBoth(String::length, IoError::message) // Result<Integer, String>
+   * result.mapBoth(String::length, IoError::message); // Result<Integer, String>
    * }</pre>
    *
    * @param <U> the new success value type
@@ -208,11 +208,11 @@ public sealed interface Result<T, E> {
    *
    * <pre>{@code
    * Result.ok(5)
-   *     .flatMap(n -> n > 0 ? Result.ok(n) : Result.error("must be positive"))
+   *     .flatMap(n -> n > 0 ? Result.ok(n) : Result.error("must be positive"));
    *     // → Ok(5)
    *
    * Result.ok(-1)
-   *     .flatMap(n -> n > 0 ? Result.ok(n) : Result.error("must be positive"))
+   *     .flatMap(n -> n > 0 ? Result.ok(n) : Result.error("must be positive"));
    *     // → Err("must be positive")
    * }</pre>
    *
@@ -237,10 +237,10 @@ public sealed interface Result<T, E> {
    *
    * <pre>{@code
    * Result.<String, String>error("fail")
-   *     .recover(e -> Result.ok("default"))   // → Ok("default")
+   *     .recover(e -> Result.ok("default"));   // → Ok("default")
    *
    * Result.ok("hello")
-   *     .recover(e -> Result.ok("default"))   // → Ok("hello") — untouched
+   *     .recover(e -> Result.ok("default"));   // → Ok("hello") — untouched
    *
    * Result<User, NetworkError> user =
    *     readCache(id)                         // Result<User, CacheError>
@@ -265,8 +265,8 @@ public sealed interface Result<T, E> {
    * Convert an Ok to Err if the predicate fails.
    *
    * <pre>{@code
-   * Result.ok(10).filter(n -> n > 5, n -> "too small: " + n) // → Ok(10)
-   * Result.ok(3).filter(n -> n > 5, n -> "too small: " + n)  // → Err("too small: 3")
+   * Result.ok(10).filter(n -> n > 5, n -> "too small: " + n); // → Ok(10)
+   * Result.ok(3).filter(n -> n > 5, n -> "too small: " + n);  // → Err("too small: 3")
    * }</pre>
    *
    * @param predicate the condition the success value must satisfy
@@ -287,8 +287,8 @@ public sealed interface Result<T, E> {
    * Exchange the variants: Ok becomes Err and vice versa.
    *
    * <pre>{@code
-   * Result.<Integer, String>ok(1).swap()      // → Err(1)
-   * Result.<Integer, String>error("x").swap() // → Ok("x")
+   * Result.<Integer, String>ok(1).swap();      // → Err(1)
+   * Result.<Integer, String>error("x").swap(); // → Ok("x")
    * }</pre>
    *
    * @return the swapped Result
@@ -306,8 +306,8 @@ public sealed interface Result<T, E> {
    * Execute a consumer on the success value (for logging, metrics, etc.).
    *
    * <pre>{@code
-   * Result.ok("saved").onOk(msg -> log.info(msg))   // logs "saved", returns Ok("saved")
-   * Result.error("fail").onOk(msg -> log.info(msg)) // no-op, returns Err("fail")
+   * Result.ok("saved").onOk(msg -> log.info(msg));   // logs "saved", returns Ok("saved")
+   * Result.error("fail", String.class).onOk(msg -> log.info(msg)); // no-op, returns Err("fail")
    * }</pre>
    *
    * @param consumer invoked with the success value
@@ -324,8 +324,8 @@ public sealed interface Result<T, E> {
    * Execute a consumer on the error value (for logging, metrics, etc.).
    *
    * <pre>{@code
-   * Result.error("fail").onError(e -> log.warn(e)) // logs "fail", returns Err("fail")
-   * Result.ok("hello").onError(e -> log.warn(e))   // no-op, returns Ok("hello")
+   * Result.error("fail").onError(e -> log.warn(e)); // logs "fail", returns Err("fail")
+   * Result.ok("hello", String.class).onError(e -> log.warn(e));   // no-op, returns Ok("hello")
    * }</pre>
    *
    * @param consumer invoked with the error value
@@ -361,7 +361,7 @@ public sealed interface Result<T, E> {
   // --- Unwrapping --- extract the inner value, escaping the Result wrapper --------------------
 
   /**
-   * Collapse both variants into a single value by applying the appropriate function.
+   * Return the selected handler’s value directly. Both handlers must return non-null values.
    *
    * {@snippet file="FoldExample.java" region="fold"}
    *
@@ -389,8 +389,8 @@ public sealed interface Result<T, E> {
    * is a {@link Throwable} it becomes the cause of the thrown exception.
    *
    * <pre>{@code
-   * Result.ok("hello").orElseThrow()  // → "hello"
-   * Result.error("bad").orElseThrow() // throws ResultException("bad")
+   * Result.ok("hello").orElseThrow();  // → "hello"
+   * Result.error("bad").orElseThrow(); // throws ResultException("bad")
    * }</pre>
    *
    * @return the success value
@@ -408,7 +408,7 @@ public sealed interface Result<T, E> {
    * supported: the method declares {@code throws X}, exactly like {@link Optional#orElseThrow}.
    *
    * <pre>{@code
-   * Result.error("bad").orElseThrow(e -> new IOException("Got: " + e))
+   * Result.error("bad").orElseThrow(e -> new IOException("Got: " + e));
    *     // throws IOException("Got: bad") — caller must handle or declare it
    * }</pre>
    *
@@ -432,11 +432,11 @@ public sealed interface Result<T, E> {
    * Return the success value or a provided default.
    *
    * <pre>{@code
-   * Result.ok("hello").orElse("fallback")   // → "hello"
-   * Result.error("fail").orElse("fallback") // → "fallback"
+   * Result.ok("hello").orElse("fallback");   // → "hello"
+   * Result.error("fail", String.class).orElse("fallback"); // → "fallback"
    * }</pre>
    *
-   * @param defaultValue returned when this is an Err
+   * @param defaultValue non-null default returned directly when this is an Err
    * @return the success value or {@code defaultValue}
    */
   default T orElse(T defaultValue) {
@@ -450,11 +450,11 @@ public sealed interface Result<T, E> {
    * Return the success value or compute a fallback from the error.
    *
    * <pre>{@code
-   * Result.error("fail").orElseGet(e -> "recovered from: " + e)
+   * Result.error("fail", String.class).orElseGet(e -> "recovered from: " + e);
    *     // → "recovered from: fail"
    * }</pre>
    *
-   * @param fallback computes the fallback from the error value
+   * @param fallback computes a non-null fallback returned directly for an Err
    * @return the success value or the computed fallback
    */
   default T orElseGet(Function<? super E, ? extends T> fallback) {
@@ -468,8 +468,8 @@ public sealed interface Result<T, E> {
    * Convert to Optional, discarding any error information.
    *
    * <pre>{@code
-   * Result.ok("hello").toOptional()  // → Optional.of("hello")
-   * Result.error("fail").toOptional() // → Optional.empty()
+   * Result.ok("hello").toOptional();  // → Optional.of("hello")
+   * Result.error("fail").toOptional(); // → Optional.empty()
    * }</pre>
    *
    * @return the success value as an Optional
@@ -486,8 +486,8 @@ public sealed interface Result<T, E> {
    * Result::err}.
    *
    * <pre>{@code
-   * Result.error("fail").toOptionalError() // → Optional.of("fail")
-   * Result.ok("hello").toOptionalError()   // → Optional.empty()
+   * Result.error("fail").toOptionalError(); // → Optional.of("fail")
+   * Result.ok("hello").toOptionalError();   // → Optional.empty()
    * }</pre>
    *
    * @return the error value as an Optional
@@ -555,8 +555,8 @@ public sealed interface Result<T, E> {
    * Create a successful Result carrying {@link Unit}, for operations with no meaningful value.
    *
    * <pre>{@code
-   * Result<Unit, IoError> write(Path p) {
-   *   ...
+   * Result<Unit, String> checkName(String name) {
+   *   if (name.isBlank()) return Result.error("Missing name");
    *   return Result.ok();
    * }
    * }</pre>
@@ -677,7 +677,7 @@ public sealed interface Result<T, E> {
    *
    * <pre>{@code
    * Result.ensure(age >= 18, () -> new ValidationError.TooYoung(age), ValidationError.class)
-   *     .flatMap(_ -> register(name)) // Result<Unit, ValidationError>, not ...<Unit, TooYoung>
+   *     .flatMap(_ -> register(name)); // Result<Unit, ValidationError>, not ...<Unit, TooYoung>
    * }</pre>
    *
    * @param <E> the error value type
@@ -698,7 +698,7 @@ public sealed interface Result<T, E> {
    * Err(error)}. The natural bridge from null-returning APIs such as {@code Map.get}.
    *
    * <pre>{@code
-   * Result.ofNullable(map.get(key), "missing " + key)
+   * Result.ofNullable(map.get(key), "missing " + key);
    * }</pre>
    *
    * @param <T> the success value type
@@ -717,7 +717,7 @@ public sealed interface Result<T, E> {
    * Lazy variant of {@link #ofNullable(Object, Object)} — the error is only built when needed.
    *
    * <pre>{@code
-   * Result.ofNullable(System.getenv(name), () -> new ConfigError("unset: " + name))
+   * Result.ofNullable(System.getenv(name), () -> new ConfigError.Missing(name));
    * }</pre>
    *
    * @param <T> the success value type
@@ -739,7 +739,7 @@ public sealed interface Result<T, E> {
    *
    * <pre>{@code
    * Result.ofNullable(env.get("PORT"), () -> new ParseError.Missing("PORT"), ParseError.class)
-   *     .flatMap(raw -> parsePort(raw)) // may fail with any ParseError, not only Missing
+   *     .flatMap(raw -> parsePort(raw)); // may fail with any ParseError, not only Missing
    * }</pre>
    *
    * @param <T> the success value type
@@ -760,7 +760,7 @@ public sealed interface Result<T, E> {
    * Convert an Optional into a Result, supplying the error for the empty case.
    *
    * <pre>{@code
-   * Result.ofOptional(repo.findById(id), () -> new NotFound(id))
+   * Result.ofOptional(repo.findById(id), () -> new NotFound(id));
    * }</pre>
    *
    * @param <T> the success value type
@@ -783,7 +783,7 @@ public sealed interface Result<T, E> {
    *
    * <pre>{@code
    * Result.ofOptional(repo.findById(id), () -> new ApiError.NotFound(id), ApiError.class)
-   *     .flatMap(this::authorize) // Result<User, ApiError>
+   *     .flatMap(this::authorize); // Result<User, ApiError>
    * }</pre>
    *
    * @param <T> the success value type
@@ -806,8 +806,8 @@ public sealed interface Result<T, E> {
    * thread's interrupt flag is restored before returning.
    *
    * <pre>{@code
-   * Result.ofCallable(() -> Integer.parseInt("42"))   // → Ok(42)
-   * Result.ofCallable(() -> Integer.parseInt("nope")) // → Err(NumberFormatException)
+   * Result.ofCallable(() -> Integer.parseInt("42"));   // → Ok(42)
+   * Result.ofCallable(() -> Integer.parseInt("nope")); // → Err(NumberFormatException)
    * }</pre>
    *
    * @param <T> the success value type
@@ -825,7 +825,7 @@ public sealed interface Result<T, E> {
    * the thread's interrupt flag is restored before the mapper runs.
    *
    * <pre>{@code
-   * Result.ofCallable(() -> readFile(path), e -> new IoError(e.getMessage()))
+   * Result.ofCallable(() -> Files.readString(path), e -> new IoError(e.toString()));
    *     // → Ok(content) or Err(IoError(...))
    * }</pre>
    *
@@ -859,8 +859,8 @@ public sealed interface Result<T, E> {
    *
    * <pre>{@code
    * Result.ofCallable(
-   *         () -> Integer.parseInt(raw), _ -> new ParseError.NotANumber(raw), ParseError.class)
-   *     .filter(p -> p > 0, p -> new ParseError.OutOfRange(p)) // another ParseError case
+   *         () -> Integer.parseInt(raw), _ -> new ParseError.NotANumber("PORT", raw), ParseError.class)
+   *     .filter(p -> p > 0, p -> new ParseError.OutOfRange(p)); // another ParseError case
    * }</pre>
    *
    * @param <T> the success value type
@@ -882,7 +882,7 @@ public sealed interface Result<T, E> {
   // --- Combining --- merge multiple Results into one ------------------------------------------
 
   /**
-   * A three-argument function, used by {@link #map3}.
+   * A three-argument function, used by {@link #map3} and {@link #map3All}.
    *
    * @param <A> first argument type
    * @param <B> second argument type
@@ -906,8 +906,8 @@ public sealed interface Result<T, E> {
    * Combine two Results using a mapping function. Short-circuits on the first error.
    *
    * <pre>{@code
-   * Result.map2(Result.ok(1), Result.ok(2), Integer::sum)         // → Ok(3)
-   * Result.map2(Result.ok(1), Result.error("fail"), Integer::sum) // → Err("fail")
+   * Result.map2(Result.ok(1), Result.ok(2), Integer::sum);         // → Ok(3)
+   * Result.map2(Result.ok(1), Result.error("fail"), Integer::sum); // → Err("fail")
    * }</pre>
    *
    * @param <A> first success value type
@@ -917,8 +917,9 @@ public sealed interface Result<T, E> {
    * @param ra first Result
    * @param rb second Result
    * @param f combines the two success values, must not return null
-   * @return {@code Ok(f(a, b))} or the first Err
-   * @throws NullPointerException if {@code f} returns null
+   * @return {@code Ok(f(a, b))} or the first Err in argument order
+   * @throws NullPointerException if a Result inspected before short-circuiting is null
+   *     or {@code f} returns null
    */
   static <A, B, R, E> Result<R, E> map2(
       Result<? extends A, ? extends E> ra,
@@ -932,7 +933,7 @@ public sealed interface Result<T, E> {
    *
    * <pre>{@code
    * Result.map3(Result.ok("a"), Result.ok("b"), Result.ok("c"),
-   *         (a, b, c) -> a + b + c) // → Ok("abc")
+   *         (a, b, c) -> a + b + c); // → Ok("abc")
    * }</pre>
    *
    * @param <A> first success value type
@@ -944,8 +945,9 @@ public sealed interface Result<T, E> {
    * @param rb second Result
    * @param rc third Result
    * @param f combines the three success values, must not return null
-   * @return {@code Ok(f(a, b, c))} or the first Err
-   * @throws NullPointerException if {@code f} returns null
+   * @return {@code Ok(f(a, b, c))} or the first Err in argument order
+   * @throws NullPointerException if a Result inspected before short-circuiting is null
+   *     or {@code f} returns null
    */
   static <A, B, C, R, E> Result<R, E> map3(
       Result<? extends A, ? extends E> ra,
@@ -964,8 +966,8 @@ public sealed interface Result<T, E> {
    * mapping function runs only when both Results are Ok.
    *
    * <pre>{@code
-   * Result.map2All(Result.ok(1), Result.ok(2), Integer::sum) // → Ok(3)
-   * Result.map2All(Result.error("a"), Result.error("b"), Integer::sum)
+   * Result.map2All(Result.ok(1), Result.ok(2), Integer::sum); // → Ok(3)
+   * Result.map2All(Result.error("a"), Result.error("b"), Integer::sum);
    *     // → Err(["a", "b"])
    * }</pre>
    *
@@ -1004,7 +1006,7 @@ public sealed interface Result<T, E> {
    * one value from independently validated fields with different success types.
    *
    * <pre>{@code
-   * Result.map3All(validName, validAge, validEmail, User::new)
+   * Result.map3All(validName, validAge, validEmail, User::new);
    *     // → Ok(User) or Err(List<ValidationError>)
    * }</pre>
    *
@@ -1055,7 +1057,7 @@ public sealed interface Result<T, E> {
    * collection to stop calling the mapping function early).
    *
    * <pre>{@code
-   * lines.stream().map(this::parse).collect(Result.toResult()) // Result<List<Row>, ParseError>
+   * lines.stream().map(this::parse).collect(Result.toResult()); // Result<List<Row>, ParseError>
    * }</pre>
    *
    * @param <T> the success value type
@@ -1072,7 +1074,7 @@ public sealed interface Result<T, E> {
    * order.
    *
    * <pre>{@code
-   * fields.stream().map(this::validate).collect(Result.toResultAll())
+   * fields.stream().map(this::validate).collect(Result.toResultAll());
    *     // Result<List<Field>, List<ValidationError>>
    * }</pre>
    *
@@ -1109,10 +1111,10 @@ public sealed interface Result<T, E> {
    *
    * <pre>{@code
    * var results = List.of(Result.ok(1), Result.ok(2), Result.ok(3));
-   * Result.sequence(results) // → Ok([1, 2, 3])
+   * Result.sequence(results); // → Ok([1, 2, 3])
    *
-   * var mixed = List.of(Result.ok(1), Result.error("boom"), Result.ok(3));
-   * Result.sequence(mixed) // → Err("boom")
+   * var mixed = List.<Result<Integer, String>>of(Result.ok(1), Result.error("boom"), Result.ok(3));
+   * Result.sequence(mixed); // → Err("boom")
    * }</pre>
    *
    * @param <T> the success value type
@@ -1140,10 +1142,10 @@ public sealed interface Result<T, E> {
    * calling {@code f} after the first Err. Analogous to Haskell's {@code traverse}.
    *
    * <pre>{@code
-   * Result.traverse(List.of("1", "2", "3"), s -> Result.ofCallable(() -> Integer.parseInt(s)))
+   * Result.traverse(List.of("1", "2", "3"), s -> Result.ofCallable(() -> Integer.parseInt(s)));
    *     // → Ok([1, 2, 3])
    *
-   * Result.traverse(List.of("1", "nope", "3"), s -> Result.ofCallable(() -> Integer.parseInt(s)))
+   * Result.traverse(List.of("1", "nope", "3"), s -> Result.ofCallable(() -> Integer.parseInt(s)));
    *     // → Err(NumberFormatException)
    * }</pre>
    *
@@ -1176,7 +1178,7 @@ public sealed interface Result<T, E> {
    *
    * <pre>{@code
    * Result.traverseIndexed(nodes, (i, node) -> parseNode(node)
-   *     .mapError(e -> "Step %d: %s".formatted(i + 1, e)))
+   *     .mapError(e -> "Step %d: %s".formatted(i + 1, e)));
    *     // → Ok([parsed1, parsed2, ...]) or Err("Step 3: invalid format")
    * }</pre>
    *
@@ -1245,7 +1247,7 @@ public sealed interface Result<T, E> {
    * element — nothing is short-circuited.
    *
    * <pre>{@code
-   * var results = List.of(Result.ok(1), Result.error("a"), Result.ok(2), Result.error("b"));
+   * var results = List.<Result<Integer, String>>of(Result.ok(1), Result.error("a"), Result.ok(2), Result.error("b"));
    * var p = Result.partition(results);
    * // p.values()  → [1, 2]
    * // p.errors()  → ["a", "b"]
@@ -1276,10 +1278,10 @@ public sealed interface Result<T, E> {
    *
    * <pre>{@code
    * var results = List.of(Result.ok(1), Result.ok(2), Result.ok(3));
-   * Result.sequenceAll(results) // → Ok([1, 2, 3])
+   * Result.sequenceAll(results); // → Ok([1, 2, 3])
    *
-   * var mixed = List.of(Result.ok(1), Result.error("a"), Result.ok(3), Result.error("b"));
-   * Result.sequenceAll(mixed) // → Err(["a", "b"])
+   * var mixed = List.<Result<Integer, String>>of(Result.ok(1), Result.error("a"), Result.ok(3), Result.error("b"));
+   * Result.sequenceAll(mixed); // → Err(["a", "b"])
    * }</pre>
    *
    * @param <T> the success value type
@@ -1300,7 +1302,7 @@ public sealed interface Result<T, E> {
    *
    * <pre>{@code
    * Result.traverseAll(List.of("1", "nope", "3", "bad"),
-   *     s -> Result.ofCallable(() -> Integer.parseInt(s)))
+   *     s -> Result.ofCallable(() -> Integer.parseInt(s)));
    *     // → Err([NumberFormatException, NumberFormatException])
    * }</pre>
    *

@@ -4,10 +4,12 @@
 [![Build](https://github.com/pertyjons/result/actions/workflows/build.yml/badge.svg)](https://github.com/pertyjons/result/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-A Rust-inspired `Result<T, E>` type for Java 25: a sealed sum type that is either `Ok(value)` or `Err(error)`, with a fluent API for transforming, combining and unwrapping explicitly modelled outcomes. Ships with a companion AssertJ module for concise, readable tests and a fluent HTTP client over `java.net.http` whose exchanges return a `Result`.
+**Version note.** This branch documents the upcoming 0.2.0 release. The dependency examples use the published 0.1.0 artifacts. To try the changes locally, run `./gradlew publishToMavenLocal`, enable `mavenLocal()` in your consuming Gradle build and use `0.2.0-SNAPSHOT` for all Result modules.
+
+A Rust-inspired `Result<T, E>` type for Java 25: a sealed sum type that is either `Ok(value)` or `Err(error)`, with a fluent API for transforming, combining and unwrapping explicitly modelled outcomes. Ships with a companion AssertJ module for concise, readable tests and a fluent HTTP client over `java.net.http` that represents expected failures as `Err`.
 
 ```java
-Result<User, ApiError> user = client.get("/users/42").flatMap(this::parseUser);
+Result<User, ApiError> user = findUser("42");
 
 switch (user) {
   case Result.Ok(var u)  -> render(u);
@@ -100,27 +102,34 @@ Each jar declares an `Automatic-Module-Name` matching its base package (`io.gith
 
 Released versions are listed in [`CHANGELOG.md`](CHANGELOG.md) and on [Maven Central](https://central.sonatype.com/namespace/io.github.pertyjons). The development version lives in [`gradle.properties`](gradle.properties).
 
-A first end-to-end example:
+Save this complete example as `PortExample.java` and run it with Java 25 and the core module on the classpath. Later snippets omit imports, enclosing methods and application-specific types where the context is clear.
 
 ```java
 import io.github.pertyjons.result.Result;
 import java.util.Map;
 
-sealed interface ParseError {
-  record Missing(String key) implements ParseError {}
-  record NotANumber(String key, String raw) implements ParseError {}
-}
+class PortExample {
+  sealed interface ParseError {
+    record Missing(String key) implements ParseError {}
+    record NotANumber(String key, String raw) implements ParseError {}
+    record OutOfRange(int port) implements ParseError {}
+  }
 
-Result<Integer, ParseError> port(Map<String, String> env) {
-  return Result.ofNullable(env.get("PORT"), () -> new ParseError.Missing("PORT"), ParseError.class)
-      .flatMap(raw -> Result.ofCallable(
-          () -> Integer.parseInt(raw),
-          _ -> new ParseError.NotANumber("PORT", raw)))
-      .filter(p -> p > 0 && p < 65_536, p -> new ParseError.NotANumber("PORT", p.toString()));
+  static Result<Integer, ParseError> port(Map<String, String> env) {
+    return Result.ofNullable(env.get("PORT"), () -> new ParseError.Missing("PORT"), ParseError.class)
+        .flatMap(raw -> Result.ofCallable(
+            () -> Integer.parseInt(raw),
+            _ -> new ParseError.NotANumber("PORT", raw)))
+        .filter(p -> p > 0 && p < 65_536, ParseError.OutOfRange::new);
+  }
+
+  public static void main(String[] args) {
+    port(Map.of("PORT", "8080")).match(System.out::println, System.err::println);
+  }
 }
 ```
 
-The trailing `ParseError.class` makes the whole chain a `Result<…, ParseError>` rather than a `Result<…, ParseError.Missing>`, so the later steps can fail with another case. See [Type inference and variance](#type-inference-and-variance).
+In later examples, `ParseError` refers to `PortExample.ParseError`. The trailing `ParseError.class` makes the whole chain a `Result<…, ParseError>` rather than a `Result<…, ParseError.Missing>`, so the later steps can fail with another case. See [Type inference and variance](#type-inference-and-variance).
 
 ## Core concepts
 
@@ -128,8 +137,8 @@ The trailing `ParseError.class` makes the whole chain a `Result<…, ParseError>
 
 ```java
 switch (result) {
-  case Result.Ok(var value)  -> ...
-  case Result.Err(var error) -> ...
+  case Result.Ok(var value)  -> System.out.println(value);
+  case Result.Err(var error) -> System.err.println(error);
 }
 ```
 
@@ -162,8 +171,8 @@ Result<String, String> r = Result.ok("hello"); // Ok("hello")
 [Source](result/src/main/java/io/github/pertyjons/result/Result.java#L567). Returns `Ok(Unit.INSTANCE)` for operations with no meaningful value.
 
 ```java
-Result<Unit, IoError> write(Path p) {
-  ...
+Result<Unit, String> checkName(String name) {
+  if (name.isBlank()) return Result.error("Missing name");
   return Result.ok();
 }
 ```
@@ -209,7 +218,7 @@ Result.ensure(age >= 18, () -> new ValidationError.TooYoung(age), ValidationErro
     .flatMap(_ -> register(name)); // Result<Unit, ValidationError>
 ```
 
-Used for preconditions in the [`OrderLifecycle`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L631) example and for validation in [`ValidatingInput`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L173).
+Used for preconditions in the [`OrderLifecycle`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L670) example and for validation in [`ValidatingInput`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L173).
 
 #### `ofNullable(value, error)`
 
@@ -217,7 +226,7 @@ Used for preconditions in the [`OrderLifecycle`](result-assertj/src/test/java/io
 
 ```java
 Result.ofNullable(map.get(key), "missing " + key);
-Result.ofNullable(System.getenv(name), () -> new ConfigError("unset: " + name));
+Result.ofNullable(System.getenv(name), () -> new ConfigError.Missing(name));
 Result.ofNullable(env.get(key), () -> new ConfigError.Missing(key), ConfigError.class);
 ```
 
@@ -230,7 +239,7 @@ Result.ofOptional(repo.findById(id), () -> new NotFound(id));
 Result.ofOptional(repo.findById(id), () -> new ApiError.NotFound(id), ApiError.class);
 ```
 
-See the repository lookup in [`BankTransfers`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L306).
+See the repository lookup in [`BankTransfers`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L313).
 
 #### `ofCallable(callable)`
 
@@ -240,11 +249,13 @@ See the repository lookup in [`BankTransfers`](result-assertj/src/test/java/io/g
 Result.ofCallable(() -> Integer.parseInt("42"));   // Ok(42)
 Result.ofCallable(() -> Integer.parseInt("nope")); // Err(NumberFormatException)
 
-Result.ofCallable(() -> readFile(path), e -> new IoError(e.getMessage()));
-Result.ofCallable(() -> Integer.parseInt(raw), _ -> new ParseError.NotANumber(raw), ParseError.class);
+Result.ofCallable(() -> Files.readString(path), e -> new IoError(e.toString()));
+Result.ofCallable(() -> Integer.parseInt(raw), _ -> new ParseError.NotANumber("PORT", raw), ParseError.class);
 ```
 
-The [`FileIo`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L457) example shows checked I/O exceptions becoming values and being matched by type.
+A missing callable or a callable returning Java `null` causes an immediate `NullPointerException`. An exception thrown **by** the callable, including a `NullPointerException`, becomes an `Err`. The mapper runs only for exceptions thrown by the callable.
+
+The [`FileIo`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L482) example shows checked I/O exceptions becoming values and being matched by type.
 
 ### Transforming
 
@@ -277,14 +288,14 @@ result.mapBoth(String::length, IoError::message); // Result<Integer, String>
 
 #### `flatMap(f)`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L224). Chains a fallible operation on the success value (monadic bind). The first `Err` in a chain short-circuits everything after it.
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L224). Chains a fallible operation on the success value (monadic bind). An `Err` skips subsequent success callbacks until a `recover` produces an `Ok`. Error handlers still run.
 
 ```java
 Result.ok(5).flatMap(n -> n > 0 ? Result.ok(n) : Result.error("must be positive"));  // Ok(5)
 Result.ok(-1).flatMap(n -> n > 0 ? Result.ok(n) : Result.error("must be positive")); // Err(...)
 ```
 
-The [`CallingAnApi`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L730) example chains two dependent HTTP calls and verifies that the second request is never sent when the first fails.
+The [`CallingAnApi`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L769) example chains two dependent HTTP calls and verifies that the second request is never sent when the first fails.
 
 #### `recover(f)`
 
@@ -348,7 +359,7 @@ result.match(value -> response.ok(value), error -> response.fail(error));
 
 ### Unwrapping
 
-These methods leave the `Result` wrapper. Prefer pattern matching or `fold` over unwrapping.
+These methods leave the `Result` wrapper. The non-null contract also applies to the selected `fold` handler, the `orElse` default and the `orElseGet` fallback. These synchronous methods return the selected value directly without checking it for null. Prefer pattern matching or `fold` over unwrapping.
 
 #### `fold(onOk, onError)`
 
@@ -358,7 +369,7 @@ These methods leave the `Result` wrapper. Prefer pattern matching or `fold` over
 String message = result.fold(v -> "Got: " + v, e -> "Failed: " + e);
 ```
 
-The [`BankTransfers`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L306) example uses `fold` with an exhaustive `switch` to map every error to exactly one HTTP response.
+The [`BankTransfers`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L313) example uses `fold` with an exhaustive `switch` to map every error to exactly one HTTP response.
 
 #### `orElseThrow()`
 
@@ -381,7 +392,7 @@ Result.error("bad").orElseThrow(e -> new IOException("Got: " + e)); // throws IO
 [Source](result/src/main/java/io/github/pertyjons/result/Result.java#L460). Returns the value or computes a fallback from the error.
 
 ```java
-Result.error("fail").orElseGet(e -> "recovered from: " + e); // "recovered from: fail"
+Result.error("fail", String.class).orElseGet(e -> "recovered from: " + e); // "recovered from: fail"
 ```
 
 #### `toOptional()` / `toOptionalError()`
@@ -404,7 +415,7 @@ var receipts = jobs.stream().map(this::run).flatMap(Result::stream).toList();
 
 #### `map2(ra, rb, f)`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L923). Combines two independent results with a `BiFunction`. Short-circuits on the first error in argument order.
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L924). Combines two independent results with a `BiFunction`. The first error in argument order wins. Java evaluates all input expressions before calling `map2` or `map3`. Use `flatMap` when a failure should prevent the next operation from starting.
 
 ```java
 Result.map2(Result.ok(1), Result.ok(2), Integer::sum);         // Ok(3)
@@ -413,7 +424,7 @@ Result.map2(Result.ok(1), Result.error("fail"), Integer::sum); // Err("fail")
 
 #### `map3(ra, rb, rc, f)`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L950). Combines three results with a [`TriFunction`](#trifunction). Ideal for building a record from independently validated parts:
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L952). Combines three results with a [`TriFunction`](#trifunction). Ideal for building a record from independently validated parts:
 
 ```java
 Result.map3(
@@ -427,9 +438,9 @@ See [`ReadingConfiguration`](result-assertj/src/test/java/io/github/pertyjons/re
 
 #### `map2All(ra, rb, f)`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L982).
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L984).
 
-Combines two independent results, collecting both errors in argument order. The returned error list is immutable, and the combining function runs only when both inputs are `Ok`.
+Combines two independent results, collecting both errors in argument order. Both `map2All` and `map3All` throw `NullPointerException` for a null Result argument, even alongside an `Err`. The returned error list is immutable, and the combining function runs only when both inputs are `Ok`.
 
 ```java
 Result.map2All(
@@ -440,7 +451,7 @@ Result.map2All(
 
 #### `map3All(ra, rb, rc, f)`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1023).
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1025).
 
 The three-input accumulating variant. Unlike `sequenceAll`, its successful inputs may have different types:
 
@@ -460,16 +471,16 @@ Two families: **short-circuiting** (`sequence`, `traverse`, `traverseIndexed`) s
 
 #### `sequence(results)`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1123). Turns a collection of results into `Ok(List<T>)` or the first `Err`. Analogous to Rust's `collect::<Result<Vec<T>, E>>()`.
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1125). Turns a collection of results into `Ok(List<T>)` or the first `Err`. Analogous to Rust's `collect::<Result<Vec<T>, E>>()`.
 
 ```java
 Result.sequence(List.of(Result.ok(1), Result.ok(2)));               // Ok([1, 2])
-Result.sequence(List.of(Result.ok(1), Result.error("boom"), ...));  // Err("boom")
+Result.sequence(List.of(Result.ok(1), Result.error("boom"), Result.ok(3)));  // Err("boom")
 ```
 
 #### `traverse(items, f)`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1158). Maps each element through a fallible function and collects. Equivalent to `sequence(items.stream().map(f).toList())` but stops calling `f` after the first `Err`, which matters when `f` is expensive or has side effects.
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1160). Maps each element through a fallible function and collects. Equivalent to `sequence(items.stream().map(f).toList())` but stops calling `f` after the first `Err`, which matters when `f` is expensive or has side effects.
 
 ```java
 Result.traverse(List.of("1", "2", "3"), s -> Result.ofCallable(() -> Integer.parseInt(s)));
@@ -478,7 +489,7 @@ Result.traverse(List.of("1", "2", "3"), s -> Result.ofCallable(() -> Integer.par
 
 #### `traverseIndexed(items, f)`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1191). Like `traverse` but the function also receives the zero-based index, so errors can say where they happened.
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1193). Like `traverse` but the function also receives the zero-based index, so errors can say where they happened.
 
 ```java
 Result.traverseIndexed(lines, (i, line) -> parse(line)
@@ -489,7 +500,7 @@ See [`ParsingLines`](result-assertj/src/test/java/io/github/pertyjons/result/ass
 
 #### `sequenceAll(results)`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1290). Like `sequence` but accumulates every error: `Ok(List<T>)` if all succeeded, otherwise `Err(List<E>)`.
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1292). Like `sequence` but accumulates every error: `Ok(List<T>)` if all succeeded, otherwise `Err(List<E>)`.
 
 ```java
 Result.sequenceAll(List.of(Result.ok(1), Result.error("a"), Result.ok(3), Result.error("b")));
@@ -500,11 +511,11 @@ The tool for form validation, where the user wants all violations at once. See [
 
 #### `traverseAll(items, f)`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1315). Like `traverse` but calls `f` for every element and accumulates every error. The tool for imports where every bad line should be reported. See the lenient parser in [`ParsingLines`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L235).
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1317). Like `traverse` but calls `f` for every element and accumulates every error. The tool for imports where every bad line should be reported. See the lenient parser in [`ParsingLines`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L235).
 
 #### `partition(results)`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1260). Separates results into values and errors, both kept, in a [`Partitioned`](#partitioned). Nothing short-circuits.
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1262). Separates results into values and errors, both kept, in a [`Partitioned`](#partitioned). Nothing short-circuits.
 
 ```java
 var p = Result.partition(results);
@@ -517,7 +528,7 @@ p.values(); p.errors(); p.allOk(); p.allErrors();
 
 #### `toResult()`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1065). Collector form of `sequence`.
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1067). Collector form of `sequence`.
 
 ```java
 lines.stream().map(this::parse).collect(Result.toResult()); // Result<List<Row>, ParseError>
@@ -525,18 +536,18 @@ lines.stream().map(this::parse).collect(Result.toResult()); // Result<List<Row>,
 
 #### `toResultAll()`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1083). Collector form of `sequenceAll`.
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1085). Collector form of `sequenceAll`.
 
 #### `toPartitioned()`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1100). Collector form of `partition`.
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1102). Collector form of `partition`.
 
 ```java
 var p = jobs.stream().map(this::run).collect(Result.toPartitioned());
 log.info("{} succeeded, {} failed", p.values().size(), p.errors().size());
 ```
 
-All three are exercised side by side in [`BatchJobs`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L551).
+All three are exercised side by side in [`BatchJobs`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L576).
 
 ### Supporting types
 
@@ -546,7 +557,7 @@ All three are exercised side by side in [`BatchJobs`](result-assertj/src/test/ja
 
 #### `Partitioned`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1217). `record Partitioned<T, E>(List<T> values, List<E> errors)` with `allOk()` and `allErrors()`. The canonical constructor copies both lists, so they are immutable and null-free however constructed.
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L1219). `record Partitioned<T, E>(List<T> values, List<E> errors)` with `allOk()` and `allErrors()`. The canonical constructor copies both lists, so they are immutable and null-free however constructed.
 
 #### `ResultException`
 
@@ -554,7 +565,7 @@ All three are exercised side by side in [`BatchJobs`](result-assertj/src/test/ja
 
 #### `TriFunction`
 
-[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L893). A three-argument functional interface used by `map3`.
+[Source](result/src/main/java/io/github/pertyjons/result/Result.java#L893). A three-argument functional interface used by `map3` and `map3All`.
 
 ## Type inference and variance
 
@@ -570,7 +581,7 @@ Inference has three rough edges, each with a cure:
    ```
 
    The compiler checks that the supplier produces a `ParseError`. The witness goes last, as on `ok(value, Class)` and `error(error, Class)`, and like them it only works for non-generic error types. Inside `flatMap`, and in a `return` statement, the target type usually fixes `E`, so no witness is needed there. Inside `recover`, the target type instead fixes the new error type produced by the recovery. [`ResultApiTest.ErrorClassWitness`](result/src/test/java/io/github/pertyjons/result/ResultApiTest.java#L400) covers all four methods.
-2. **Building an error directly into a sealed hierarchy.** `Result.error(new NotFound(id))` infers `E = NotFound`, not the sealed parent, and `error(error, Class)` does not help here because its witness fixes the *success* type. Assign to a declared type or write `Result.<T, TransferError>error(...)`. The end of [`BankTransfers`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L306) shows this.
+2. **Building an error directly into a sealed hierarchy.** `Result.error(new NotFound(id))` infers `E = NotFound`, not the sealed parent, and `error(error, Class)` does not help here because its witness fixes the *success* type. Assign to a declared type or write `Result.<T, TransferError>error(...)`. The end of [`BankTransfers`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L313) shows this.
 3. **`var` with a factory.** `var r = Result.ok("x")` leaves `E` as `Object`. Use `Result.ok("x", IoError.class)` or a declared type.
 
 An alternative to the witness for cases 1 and 2 is to give the sealed type static factory methods that return the parent, such as `static ParseError missing(String key) { return new Missing(key); }`. Every call site then infers the parent without further help.
@@ -657,45 +668,45 @@ import static io.github.pertyjons.result.assertj.ResultAssert.assertThat;
 
 ### Assertion catalogue
 
-Every method first asserts the variant, so a wrong variant produces a message naming the actual content rather than a `ClassCastException` or a null.
+Value and error assertions check the variant before accessing the payload. Transformations such as `map` follow the same rules as their `Result` counterparts.
 
 | Method | Asserts | Failure message shape |
 |---|---|---|
-| [`isOk()`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L151) | variant is `Ok` | `Expected Result to be Ok but was Error<...>` |
-| [`isError()`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L170) | variant is `Err` | `Expected Result to be Error but was Ok<...>` |
-| [`hasValue(expected)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L193) | `Ok` and value equals | `Expected Result to contain value <a> but was <b>` |
-| [`hasError(expected)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L214) | `Err` and error equals | `Expected Result to contain error <a> but was <b>` |
-| [`hasValueSatisfying(Consumer)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L236) | `Ok`, then runs nested assertions on the value | whatever the nested assertion reports |
-| [`hasErrorSatisfying(Consumer)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L253) | `Err`, then nested assertions on the error | as above |
-| [`hasValueSatisfying(Condition)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L276) | `Ok` and value matches a reusable `Condition` | `Expected Result value to satisfy [desc] but <v> did not` |
-| [`hasErrorSatisfying(Condition)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L300) | `Err` and error matches a `Condition` | `Expected Result error to satisfy [desc] but <e> did not` |
-| [`hasValueMatching(Predicate, desc)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L326) | `Ok` and predicate holds | `Expected Result value to match [desc] but was <v>` |
-| [`hasErrorMatching(Predicate, desc)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L349) | `Err` and error matches | `Expected Result error to match [desc] but was <e>` |
-| [`hasValueInstanceOf(Class)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L371) | `Ok` and value is an instance | `Expected Result value to be instance of <X> but was <Y>` |
-| [`hasErrorInstanceOf(Class)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L393) | `Err` and error is an instance | `Expected Result error to be instance of <X> but was <Y>` |
+| [`isOk()`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L156) | variant is `Ok` | `Expected Result to be Ok but was Error<...>` |
+| [`isError()`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L175) | variant is `Err` | `Expected Result to be Error but was Ok<...>` |
+| [`hasValue(expected)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L198) | `Ok` and value equals | `Expected Result to contain value <a> but was <b>` |
+| [`hasError(expected)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L219) | `Err` and error equals | `Expected Result to contain error <a> but was <b>` |
+| [`hasValueSatisfying(Consumer)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L241) | `Ok`, then runs nested assertions on the value | whatever the nested assertion reports |
+| [`hasErrorSatisfying(Consumer)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L258) | `Err`, then nested assertions on the error | as above |
+| [`hasValueSatisfying(Condition)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L281) | `Ok` and value matches a reusable `Condition` | `Expected Result value to satisfy [desc] but <v> did not` |
+| [`hasErrorSatisfying(Condition)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L305) | `Err` and error matches a `Condition` | `Expected Result error to satisfy [desc] but <e> did not` |
+| [`hasValueMatching(Predicate, desc)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L331) | `Ok` and predicate holds | `Expected Result value to match [desc] but was <v>` |
+| [`hasErrorMatching(Predicate, desc)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L354) | `Err` and error matches | `Expected Result error to match [desc] but was <e>` |
+| [`hasValueInstanceOf(Class)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L376) | `Ok` and value is an instance | `Expected Result value to be instance of <X> but was <Y>` |
+| [`hasErrorInstanceOf(Class)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L398) | `Err` and error is an instance | `Expected Result error to be instance of <X> but was <Y>` |
 
 **Transformations that stay in `ResultAssert`.** These let you assert on a derived result without leaving the fluent chain. Errors pass through exactly as in the core API.
 
 | Method | Effect |
 |---|---|
-| [`map(fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L432) | assert on `actual.map(fn)` |
-| [`flatMap(fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L457) | assert on `actual.flatMap(fn)` |
-| [`map2(other, fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L479) | assert on `Result.map2(actual, other, fn)` |
-| [`map3(b, c, fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L503) | assert on `Result.map3(actual, b, c, fn)` |
-| [`map2All(other, fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L521) | assert on `Result.map2All(actual, other, fn)` and accumulate errors |
-| [`map3All(b, c, fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L539) | assert on `Result.map3All(actual, b, c, fn)` and accumulate errors |
-| [`mapError(fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L568) | assert on `actual.mapError(fn)` |
+| [`map(fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L437) | assert on `actual.map(fn)` |
+| [`flatMap(fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L462) | assert on `actual.flatMap(fn)` |
+| [`map2(other, fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L484) | assert on `Result.map2(actual, other, fn)` |
+| [`map3(b, c, fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L508) | assert on `Result.map3(actual, b, c, fn)` |
+| [`map2All(other, fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L533) | assert on `Result.map2All(actual, other, fn)` and accumulate errors |
+| [`map3All(b, c, fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L558) | assert on `Result.map3All(actual, b, c, fn)` and accumulate errors |
+| [`mapError(fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L587) | assert on `actual.mapError(fn)` |
 
 **Extractions that hand over to standard AssertJ.** These assert the variant, then return an `ObjectAssert` so the full AssertJ vocabulary (`asString()`, `isInstanceOf`, `extracting`, `satisfies`, ...) is available.
 
 | Method | Returns |
 |---|---|
-| [`extractingValue()`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L590) | `ObjectAssert<T>` on the value |
-| [`extractingValue(fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L613) | `ObjectAssert<U>` on `fn(value)` |
-| [`extractingError()`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L631) | `ObjectAssert<E>` on the error |
-| [`extractingError(fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L651) | `ObjectAssert<U>` on `fn(error)` |
+| [`extractingValue()`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L609) | `ObjectAssert<T>` on the value |
+| [`extractingValue(fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L632) | `ObjectAssert<U>` on `fn(value)` |
+| [`extractingError()`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L650) | `ObjectAssert<E>` on the error |
+| [`extractingError(fn)`](result-assertj/src/main/java/io/github/pertyjons/result/assertj/ResultAssert.java#L670) | `ObjectAssert<U>` on `fn(error)` |
 
-Every one of these is covered in [`ResultAssertTest`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertTest.java), one nested class per method, including the exact failure messages.
+See [`ResultAssertTest`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertTest.java) for examples of successful assertions, wrong variants and failure messages.
 
 ### Patterns that keep tests short and failures clear
 
@@ -703,7 +714,7 @@ Every one of these is covered in [`ResultAssertTest`](result-assertj/src/test/ja
 
 ```java
 assertThat(parse(env)).hasValue(new ServerConfig("api.internal", 8443, Duration.ofMillis(2500)));
-assertThat(bank.transfer("A", "B", 250)).hasError(new InsufficientFunds("A", 100, 250));
+assertThat(bank.transfer("A", "B", 250)).hasError(new TransferError.InsufficientFunds("A", 100, 250));
 ```
 
 **Assert the error type when the details are incidental.** For sealed hierarchies, `hasErrorInstanceOf` states the case being tested without repeating every field:
@@ -750,7 +761,18 @@ assertThat(lookup("42")).as("user lookup").map(User::name).hasValue("Alice");
 // on failure: [user lookup] Expected Result to contain value <Alice> but was <Bob>
 ```
 
-This is guaranteed by [`ResultAssertTest.PreservesAssertionState`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertTest.java#L737).
+**Defer expensive failure messages.** The supplier survives transformations and extraction. AssertJ evaluates it on failure. Use the same form (string or supplier) when replacing an existing message, as AssertJ rejects mixing them.
+
+```java
+var lookupResult = Result.ok("Alice", String.class);
+assertThat(lookupResult)
+    .withFailMessage(() -> "Unexpected user lookup result " + lookupResult)
+    .map(String::length)
+    .extractingValue()
+    .isEqualTo(5);
+```
+
+These behaviors are tested in [`ResultAssertTest.PreservesAssertionState`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertTest.java#L754).
 
 **Test side effects and short-circuiting together.** A fake collaborator that records calls lets one test verify both the outcome and that nothing unnecessary happened:
 
@@ -770,7 +792,7 @@ assertThat(jobs.stream().map(this::run).collect(Result.toResultAll()))
 
 ## HTTP with result-http
 
-[`result-http`](result-http) wraps `java.net.http.HttpClient` in a fluent, immutable API where every exchange ends in a `Result<..., HttpError>`. It adds no dependency beyond `result` itself. The entry point is [`ResultHttpClient`](result-http/src/main/java/io/github/pertyjons/result/http/ResultHttpClient.java); failures are the sealed [`HttpError`](result-http/src/main/java/io/github/pertyjons/result/http/HttpError.java).
+[`result-http`](result-http) wraps `java.net.http.HttpClient` in a fluent, immutable API that represents expected outcomes as `Result<..., HttpError>`. It adds no dependency beyond `result` itself. The JSON examples require a codec such as `result-http-jackson`. The entry point is [`ResultHttpClient`](result-http/src/main/java/io/github/pertyjons/result/http/ResultHttpClient.java); failures are the sealed [`HttpError`](result-http/src/main/java/io/github/pertyjons/result/http/HttpError.java).
 
 ```java
 import io.github.pertyjons.result.Result;
@@ -808,7 +830,7 @@ The API is used in four phases, and each phase only exposes the methods that mak
 | Refine and send | `Request` | `query`, `header`, `timeout`, `deadline`, `maxErrorBodyBytes`, `successWhen`, `operation`, `toHttpRequest`; then `send(...)` or `sendAsync(...)` |
 | Handle | `Result<..., HttpError>` | the ordinary `Result` API: `map`, `flatMap`, `mapError`, `fold`, pattern matching |
 
-`send` and `sendAsync` are the only request methods with side effects. Everything before them is pure data collection, which makes request building trivial to test with `toHttpRequest()` and no network.
+Only `send` and `sendAsync` initiate HTTP exchanges. Inspect a request with `toHttpRequest()` without sending it. Validation and JSON request encoding happen during construction, before the exchange starts.
 
 ### Configuring a client
 
@@ -842,7 +864,7 @@ ResultHttpClient c = API.client(mtlsClient);                                    
 
 ### Building a request
 
-**Migration from 0.1.0.** With a base URL, absolute targets must now match its origin. The client checks the scheme, host and effective port after expanding placeholders. It ignores case in the scheme and host and treats omitted ports as 80 for HTTP and 443 for HTTPS. An allowed absolute URL replaces the entire base path. Without a base, the client accepts any valid absolute HTTP(S) URL.
+**Migration from 0.1.0 to 0.2.0.** Base URLs now require HTTP or HTTPS, a host and a valid port if specified. Write `/users:batch` instead of `users:batch`. A leading URI scheme followed by a colon now identifies an absolute target. With a base URL, absolute targets must now match its origin. The client checks the scheme, host and effective port after expanding placeholders. It ignores case in the scheme and host and treats omitted ports as 80 for HTTP and 443 for HTTPS. An allowed absolute URL replaces the entire base path. Without a base, the client accepts any valid absolute HTTP(S) URL.
 
 ```java
 var api = ResultHttpClient.DEFAULT.baseUrl("https://api.example.com/v1");
@@ -853,9 +875,9 @@ String url = "https://reports.example.com/daily";
 api.allowCrossOrigin().get(url).send();           // explicit opt-in for this call
 ```
 
-**Credentials travel with the client.** The opt-in allows any origin, even a change from HTTPS to HTTP. All default headers still apply, including Authorization and Cookie. Use separate clients for different trust boundaries and avoid untrusted URLs. Derived clients retain the opt-in even if you replace the base. This check covers the initial request only. The underlying JDK client controls redirects.
+**Credentials travel with the client.** URL validation errors omit raw URLs, but application logs and response metadata can still contain sensitive data. The opt-in allows any origin, even a change from HTTPS to HTTP. All default headers still apply, including Authorization and Cookie. Use separate clients for different trust boundaries and avoid untrusted URLs. Derived clients retain the opt-in even if you replace the base. This check covers the initial request only. The underlying JDK client controls redirects.
 
-Relative paths are joined to the base path. Leading `//` stays in the path. Prefix the path with `/` if its first segment would otherwise look like a URI scheme. `{name}` placeholders are filled positionally and URL-encoded, and query parameters may be repeated:
+Relative paths are joined to the base path. Leading `//` stays in the path. `{name}` placeholders are filled positionally and URL-encoded, and query parameters may be repeated:
 
 ```java
 API.get("/users/{id}/files/{name}", 42, "a b")   // → /users/42/files/a%20b
@@ -868,10 +890,11 @@ API.get("/users/{id}/files/{name}", 42, "a b")   // → /users/42/files/a%20b
 `post`, `put`, `patch` and `method` return `NeedsBody`, whose only methods choose the body, so the body cannot be forgotten and headers cannot be set before it is decided:
 
 ```java
-API.post("/users").json(new Person("Ada")).send();                    // application/json via the codec
+var person = new Person("Ada");
+API.post("/users").json(person).send();                    // application/json via the codec
 Result<Request, CodecError> encoded = API.post("/users").tryJson(person); // keep encoding failure as Err
 API.put("/users/{id}", 42).body(csv, "text/csv").send();              // UTF-8 text with Content-Type
-API.patch("/users/{id}", 42).body(BodyPublishers.ofFile(path)).send(); // raw publisher, no Content-Type
+API.patch("/users/{id}", 42).body(BodyPublishers.ofFile(path)).send(); // raw publisher, keeps any default Content-Type
 API.method("OPTIONS", "/users").noBody().send();                       // explicit no body
 ```
 
@@ -879,13 +902,15 @@ API.method("OPTIONS", "/users").noBody().send();                       // explic
 
 | Method | Returns | Notes |
 |---|---|---|
-| `send(BodyHandler<T>)` | `Result<HttpResponse<T>, HttpError>` | Any JDK body handler. |
+| `send(BodyHandler<T>)` | `Result<HttpResponse<T>, HttpError>` | Use a JDK body handler that produces a non-null body. Use `send()` to discard the body. |
 | `send()` | `Result<HttpResponse<Unit>, HttpError>` | Body ignored and reported as `Unit`; for `HEAD`, `DELETE` and writes. |
 | `send(Class<T>)` | `Result<T, HttpError>` | Body decoded by the `JsonCodec`. |
 | `send(TypeRef<T>)` | `Result<T, HttpError>` | Same, for generic types such as `List<Person>`. |
 | `sendAsync(...)` | `CompletableFuture<Result<..., HttpError>>` | Same four overloads. The future completes normally with an `Err` for every `HttpError`; cancellation and exceptions during processing complete it exceptionally. |
 
-The success predicate is evaluated as soon as the status line and headers arrive, before the body is read. An accepted response is read with the handler you asked for. A rejected response is read as text up to `maxErrorBodyBytes`, whatever handler you asked for and even with `send()`. `Status.bodyTruncated()` reports whether only a prefix was retained. Decoding happens after that check, so a JSON error message from the server becomes `Err(Status)` with its raw text rather than a decoding failure against the wrong type.
+The returned `HttpResponse` exposes the final URI and headers. Its `previousResponse()` is always empty, even when the JDK client followed a redirect. This also applies to the responses in `Status` and `Decode`.
+
+The success predicate is evaluated as soon as the status line and headers arrive, before the body is read. An accepted response is read with the handler you asked for. A rejected response is read as text up to `maxErrorBodyBytes`, whatever handler you asked for and even with `send()`. `Status.bodyTruncated()` reports whether only a prefix was retained. Decoding happens after that check, so a rejected JSON error response becomes `Err(Status)` with its bounded text prefix rather than a decoding failure against the wrong type.
 
 ### Resource limits
 
@@ -932,11 +957,11 @@ For streaming handlers such as `BodyHandlers.ofInputStream()`, the deadline ends
 | `Status(HttpResponse<String> response, boolean bodyTruncated)` | the status was not accepted by `successWhen` | response metadata, bounded text body and truncation flag |
 | `Decode(CodecError error, HttpResponse<String> response)` | the codec could not convert the body | the codec's message, the library's exception if there was one, and the response with its raw text |
 
-`Status` and `Decode` implement `HttpError.WithResponse`, which adds `code()`, `uri()`, `headers()` and `body()` on top of `response()`. The three network errors do not, since there is no response to show. This lets one branch handle everything the server actually answered:
+`Status` and `Decode` implement `HttpError.WithResponse`, which adds `code()`, `uri()`, `headers()` and `body()` on top of `response()`. The remaining variants do not expose a response, even when a timeout or transport failure happens after headers arrive. Handle the two response-bearing variants together:
 
 ```java
 String message = switch (error) {
-  case HttpError.WithResponse r -> r.code() + " from " + r.uri() + ": " + r.body();
+  case HttpError.WithResponse r -> "HTTP " + r.code();
   case HttpError.Transport t    -> "network: " + t.cause().getMessage();
   case HttpError.Timeout t      -> "timed out";
   case HttpError.Interrupted i  -> "interrupted";
@@ -963,7 +988,7 @@ ObjectMapper mapper = JsonMapper.builder().findAndAddModules().build();
 ResultHttpClient api = ResultHttpClient.DEFAULT.codec(JacksonCodec.of(mapper));
 ```
 
-Any other library is a few lines against the same interface. An implementation overrides only the untyped `decode(String, Type)` and `encode`; the typed `decode(String, Class<T>)` and `decode(String, TypeRef<T>)` are inherited defaults. The error type is `CodecError`, a record of a message and an optional cause: a codec that spots a problem itself reports a message, and never constructs an exception just to carry it. `JsonCodec.attempt` turns a throwing library call into a `Result`, keeping the thrown exception as the cause and reporting a Java `null` result as an error. A codec may represent JSON null with a non-null value such as Jackson’s `NullNode`. Gson, for example:
+Any other library is a few lines against the same interface. An implementation overrides only the untyped `decode(String, Type)` and `encode`; the typed `decode(String, Class<T>)` and `decode(String, TypeRef<T>)` are inherited defaults. The error type is `CodecError`, a record of a message and an optional cause: a codec that spots a problem itself reports a message, and never constructs an exception just to carry it. `JsonCodec.attempt` turns a throwing library call into a `Result`, keeping the thrown exception as the cause and reporting a Java `null` result as an error. Passing a null callable to `JsonCodec.attempt` throws `NullPointerException` before exception capture. A codec may represent JSON null with a non-null value such as Jackson’s `NullNode`. Gson, for example:
 
 ```java
 public final class GsonCodec implements JsonCodec {
@@ -981,11 +1006,11 @@ public final class GsonCodec implements JsonCodec {
 }
 
 JsonCodec codec = new GsonCodec();
-Result<Person, CodecError> one        = codec.decode(json, Person.class);                  // inherited, checked against the class
-Result<List<Person>, CodecError> many = codec.decode(json, new TypeRef<List<Person>>() {}); // inherited
+Result<Person, CodecError> one        = codec.decode(personJson, Person.class);                  // inherited, checked against the class
+Result<List<Person>, CodecError> many = codec.decode(peopleJson, new TypeRef<List<Person>>() {}); // inherited
 ```
 
-Register it in `META-INF/services/io.github.pertyjons.result.http.JsonCodec` to make it the default, or pass it to `codec(...)`.
+To enable discovery, put the provider’s fully qualified class name in `META-INF/services/io.github.pertyjons.result.http.JsonCodec`. The client uses the first provider found. Select one explicitly with `codec(...)` when several are available.
 
 Primitive targets such as `int.class` are supported: the codec receives the requested target and the result is checked against its boxed class (`Integer` for `int`).
 
@@ -993,21 +1018,22 @@ Primitive targets such as `int.class` are supported: the codec receives the requ
 
 ### Errors versus bugs
 
-Only conditions that depend on the network or the server become an `HttpError`. Things the programmer controls throw, in the same way `Result` rejects `null`:
+The client models transport failures, timeouts, interruption, rejected statuses and decoding failures as `HttpError`. Invalid arguments and missing configuration throw immediately.
 
 Exceptions from `successWhen`, body handlers and body mappings propagate from `send()` and complete `sendAsync()` exceptionally. Synchronous sends wait for the deadline-controlled exchange; interruption attempts to cancel it and restores the interrupt flag. The first terminal outcome wins when interruption races a completed response or deadline.
 
 | Situation | Outcome |
 |---|---|
-| Disallowed origin, invalid HTTP(S) URL, relative path without a base, placeholder count mismatch, zero or negative timeout | `IllegalArgumentException` |
-| `send(Class)`, `send(TypeRef)` or `json(...)` with no codec configured | `IllegalStateException`, thrown before anything is sent |
+| Disallowed origin, invalid HTTP(S) URL, relative path without a base, placeholder count mismatch, non-positive timeout or deadline, negative error-body limit, blank operation name | `IllegalArgumentException` |
+| Invalid or restricted header | `IllegalArgumentException` when building the JDK request |
+| Typed JSON sends, `json(...)` or `tryJson(...)` without a codec | `IllegalStateException`, thrown before anything is sent |
 | The codec cannot serialise the object given to `json(...)` | `IllegalArgumentException` |
 | The codec cannot serialise the object given to `tryJson(...)` | `Err(CodecError)` |
 | The codec cannot parse a response body | `Err(Decode)` |
 
 Validation errors such as a missing codec or invalid target throw before a future is returned. Exceptions during asynchronous processing complete the future exceptionally.
 
-The module's own tests run against the JDK's built-in `HttpServer` and a fake codec, so `result-http` is verified without any JSON dependency; [`ResultHttpClientTest`](result-http/src/test/java/io/github/pertyjons/result/http/ResultHttpClientTest.java) covers every `HttpError` variant, URL building, header precedence, the `NeedsBody` flow and the async path.
+The module's own tests run against the JDK's built-in `HttpServer` and a fake codec, so `result-http` is verified without any JSON dependency; [`ResultHttpClientTest`](result-http/src/test/java/io/github/pertyjons/result/http/ResultHttpClientTest.java) covers every `HttpError` variant, URL building, header precedence, the `NeedsBody` flow and the async path. [`RequestUrlsTest`](result-http/src/test/java/io/github/pertyjons/result/http/RequestUrlsTest.java) covers origin checks, opt-in and URL diagnostics.
 
 ## Logging
 
@@ -1032,7 +1058,7 @@ var api = ResultHttpClient.DEFAULT
         logger.log(DEBUG,
             "HTTP operation={0} method={1} host={2} status={3} durationMs={4} outcome={5}",
             event.operation(), event.method(), event.host(), status,
-            event.duration().toMillis(), event.outcome());
+            Long.toString(event.duration().toMillis()), event.outcome());
       }
     });
 
@@ -1068,7 +1094,8 @@ var loggedApi = api.observe(event -> logger.debug(
 ### Completion and sensitive data
 
 - Exactly one event is delivered for each send that passes argument, codec and request validation. All eight `send` / `sendAsync` overloads are covered. Building a request, encoding its body and failures before a send can start produce no event.
-- A typed JSON send is observed after decoding finishes. For streaming handlers such as `BodyHandlers.ofInputStream()`, the event describes when the response becomes available; it does not measure subsequent stream consumption or report failures during that consumption.
+- Normally a typed JSON send is observed after decoding finishes. A timeout or cancellation can win while decoding is still running. For streaming handlers such as `BodyHandlers.ofInputStream()`, the event describes when the response becomes available; it does not measure subsequent stream consumption or report failures during that consumption.
+- For asynchronous sends, the observer sees the outcome of the returned future. A caller’s `orTimeout` produces `EXCEPTION` if it wins, while a client deadline produces `TIMEOUT`. Completing the future yourself with an `Ok` produces `SUCCESS` even if the underlying request is still in flight.
 - Cancelling the future returned by `sendAsync` produces `CANCELLED`. This describes local cancellation, not confirmation that the server stopped processing. Cancelling a separately derived future is not guaranteed to cancel the original send.
 - Synchronous observers run before the method returns. Asynchronous observers can run on a completion or cancellation thread, or immediately on the registering thread. Awaiting the result does not guarantee that its observer has finished. Keep callbacks fast and thread-safe; thread-local context such as MDC is not propagated automatically.
 - A `RuntimeException` from the observer is ignored and does not change the HTTP result, original exception or cancellation state. This is a diagnostic hook, not a durable audit mechanism.
@@ -1097,11 +1124,11 @@ The HTTP observer can remain at DEBUG while the application logs an unrecovered 
 | 1 | [`ReadingConfiguration`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L43) | `ofNullable`, `filter`, `flatMap`, `map3` vs. `map3All`, a sealed error type, pattern matching to a user-facing message |
 | 2 | [`ValidatingInput`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L173) | `ensure` + `sequenceAll` to report every violation; `toPartitioned` for bulk import |
 | 3 | [`ParsingLines`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L235) | `traverseIndexed` for line-numbered errors; strict vs. lenient parsing |
-| 4 | [`BankTransfers`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L306) | service layer with `ofOptional`, `filter`, `map2`, `onOk`/`onError` audit, selective `recover`, `fold` to HTTP responses |
-| 5 | [`FileIo`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L457) | `ofCallable` at an exception boundary, matching on exception type, `orElseThrow` with cause |
-| 6 | [`BatchJobs`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L551) | `toResult` vs. `toResultAll` vs. `toPartitioned`, `Result::stream`, a generic retry helper |
-| 7 | [`OrderLifecycle`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L631) | `Unit`-returning commands, `ensure` preconditions, a small state machine |
-| 8 | [`CallingAnApi`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L730) | HTTP status codes as a sealed error type, only 200 parsed into a record, dependent calls that short-circuit, exhaustive retry decision |
+| 4 | [`BankTransfers`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L313) | service layer with `ofOptional`, `filter`, `map2`, `onOk`/`onError` audit, selective `recover`, `fold` to HTTP responses |
+| 5 | [`FileIo`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L482) | `ofCallable` at an exception boundary, matching on exception type, `orElseThrow` with cause |
+| 6 | [`BatchJobs`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L576) | `toResult` vs. `toResultAll` vs. `toPartitioned`, `Result::stream`, a generic retry helper |
+| 7 | [`OrderLifecycle`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L670) | Commands returning the updated `Order`, `ensure` preconditions, a small state machine |
+| 8 | [`CallingAnApi`](result-assertj/src/test/java/io/github/pertyjons/result/assertj/ResultAssertExamplesTest.java#L769) | HTTP status codes as a sealed error type, only 200 parsed into a record, dependent calls that short-circuit, exhaustive retry decision |
 
 ## Building
 
@@ -1111,13 +1138,13 @@ The HTTP observer can remain at DEBUG while the application logs an unrecovered 
 ./gradlew test javadoc --rerun-tasks # rerun verification without Gradle's up-to-date reuse
 ```
 
-The build compiles with `-Xlint:all`, generates Javadoc for every module and runs the JUnit 6 suite. Every production `compileJava` task also runs NullAway through Error Prone in JSpecify mode (`OnlyNullMarked`), with nullness violations treated as build errors. Tests deliberately exercising null rejection are excluded from this analysis. These analysis tools are build-time dependencies and are not published as library dependencies. Gradle's configuration cache is enabled in [`gradle.properties`](gradle.properties). Dependency versions are in [`gradle/libs.versions.toml`](gradle/libs.versions.toml).
+The build compiles the Javadoc examples for `Result.fold` and `HttpError` as test sources. It compiles with `-Xlint:all`, generates Javadoc for every module and runs the JUnit 6 suite. Every production `compileJava` task also runs NullAway through Error Prone in JSpecify mode (`OnlyNullMarked`), with nullness violations treated as build errors. Tests deliberately exercising null rejection are excluded from this analysis. These analysis tools are build-time dependencies and are not published as library dependencies. Gradle's configuration cache is enabled in [`gradle.properties`](gradle.properties). Dependency versions are in [`gradle/libs.versions.toml`](gradle/libs.versions.toml).
 
 ### Releasing
 
 Publishing uses the [Vanniktech Maven Publish plugin](https://vanniktech.github.io/gradle-maven-publish-plugin/) against the Sonatype Central Portal. Shared POM metadata lives in the root [`build.gradle.kts`](build.gradle.kts). Each module supplies its own `description`.
 
-1. Set `version` in [`gradle.properties`](gradle.properties) to the release version (no `-SNAPSHOT`) and add an entry to [`CHANGELOG.md`](CHANGELOG.md).
+1. Set `version` in [`gradle.properties`](gradle.properties) to the release version (no `-SNAPSHOT`). Update the Gradle and Maven dependency examples, including AssertJ setup, and remove the development version note. Move the unreleased changes into a dated [changelog](CHANGELOG.md) entry and update the release and comparison links.
 2. Create a GitHub release with tag `v<version>` (for example `v0.1.0`). The [`publish`](.github/workflows/publish.yml) workflow builds, signs and releases all four modules to Maven Central.
 3. Bump `version` to the next `-SNAPSHOT`.
 

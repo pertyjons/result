@@ -16,14 +16,19 @@ import org.jspecify.annotations.Nullable;
  * Custom AssertJ assertion for {@link Result}. Provides fluent, single-expression assertions with
  * clear failure messages instead of multi-step unwrap-then-assert patterns.
  *
+ * <p>Transformations and extractions preserve lazy messages supplied via
+ * {@code withFailMessage(() -> ...)}. AssertJ evaluates them on failure. When replacing an
+ * override use the same kind of message (string or supplier).
+ *
  * <p>Entry point is the static {@link #assertThat} factory method:
  *
  * <pre>{@code
  * // Variant check + exact value
+ * var result = Result.ok("hello", String.class);
  * ResultAssert.assertThat(result).hasValue("hello");
  *
  * // Variant check + error
- * ResultAssert.assertThat(result).hasError("oops");
+ * ResultAssert.assertThat(Result.error("oops")).hasError("oops");
  *
  * // Fluent chaining
  * ResultAssert.assertThat(result)
@@ -38,12 +43,12 @@ import org.jspecify.annotations.Nullable;
  *     .startsWith("hel");
  *
  * // Extract a nested property
- * ResultAssert.assertThat(result)
+ * ResultAssert.assertThat(payloadResult)
  *     .extractingValue(Payload::toUtf8String)
  *     .isEqualTo("{\"event\":\"sign-on\"}");
  *
  * // Transform value and stay in ResultAssert
- * ResultAssert.assertThat(result)
+ * ResultAssert.assertThat(payloadResult)
  *     .map(Payload::toUtf8String)
  *     .hasValueMatching(s -> s.contains("sign-on"), "contains sign-on");
  *
@@ -82,7 +87,7 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
    *
    * @param <T> the success value type
    * @param <E> the error value type
-   * @param actual the Result under test, may be null (then every assertion fails with isNotNull)
+   * @param actual the Result under test, may be null (Result-specific assertions then fail with isNotNull)
    * @return a new assertion on {@code actual}
    */
   public static <T, E> ResultAssert<T, E> assertThat(@Nullable Result<T, E> actual) {
@@ -247,7 +252,7 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
    *     .hasErrorSatisfying(e -> assertThat(e).contains("not found"));
    * }</pre>
    *
-   * @param requirements assertions to run on the extracted value
+   * @param requirements assertions to run on the extracted error
    * @return {@code this} for chaining
    */
   public ResultAssert<T, E> hasErrorSatisfying(Consumer<? super E> requirements) {
@@ -294,7 +299,7 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
    *     .hasErrorSatisfying(containsTimeout);
    * }</pre>
    *
-   * @param condition the AssertJ condition the extracted value must satisfy
+   * @param condition the AssertJ condition the extracted error must satisfy
    * @return {@code this} for chaining
    */
   public ResultAssert<T, E> hasErrorSatisfying(Condition<? super E> condition) {
@@ -342,7 +347,7 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
    * // Failure: "Expected Result error to match [a timeout message] but was <connection refused>"
    * }</pre>
    *
-   * @param predicate the predicate the extracted value must satisfy
+   * @param predicate the predicate the extracted error must satisfy
    * @param description shown in the failure message to explain what was expected
    * @return {@code this} for chaining
    */
@@ -387,7 +392,7 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
    * ResultAssert.assertThat(result).hasErrorInstanceOf(IOException.class);
    * }</pre>
    *
-   * @param expectedClass the class the extracted value must be an instance of
+   * @param expectedClass the class the extracted error must be an instance of
    * @return {@code this} for chaining
    */
   public ResultAssert<T, E> hasErrorInstanceOf(Class<?> expectedClass) {
@@ -512,11 +517,18 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
    * Combine the current Result with another, accumulating both errors in argument order, and
    * return a new {@code ResultAssert} on the combined Result.
    *
+   * <pre>{@code
+   * assertThat(Result.ok(1, String.class))
+   *     .map2All(Result.ok(2), Integer::sum)
+   *     .hasValue(3);
+   * }</pre>
+   *
    * @param <B> the second success value type
    * @param <R> the combined value type
    * @param rb the second Result to combine with
    * @param f combines the success values
    * @return a new assertion whose error type is an immutable list of every error
+   * @throws NullPointerException if {@code rb} is null
    */
   public <B, R> ResultAssert<R, List<E>> map2All(
       Result<? extends B, ? extends E> rb, BiFunction<? super T, ? super B, ? extends R> f) {
@@ -528,6 +540,12 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
    * Combine the current Result with two others, accumulating every error in argument order, and
    * return a new {@code ResultAssert} on the combined Result.
    *
+   * <pre>{@code
+   * assertThat(Result.ok(1, String.class))
+   *     .map3All(Result.ok(2), Result.ok(3), (a, b, c) -> a + b + c)
+   *     .hasValue(6);
+   * }</pre>
+   *
    * @param <B> the second success value type
    * @param <C> the third success value type
    * @param <R> the combined value type
@@ -535,6 +553,7 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
    * @param rc the third Result to combine with
    * @param f combines the success values
    * @return a new assertion whose error type is an immutable list of every error
+   * @throws NullPointerException if {@code rb} or {@code rc} is null
    */
   public <B, C, R> ResultAssert<R, List<E>> map3All(
       Result<? extends B, ? extends E> rb,
@@ -562,7 +581,7 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
    * }</pre>
    *
    * @param <F> the mapped error type
-   * @param mapper the mapping function applied to the extracted value
+   * @param mapper the mapping function applied to the extracted error
    * @return a new assertion on the mapped Result
    */
   public <F> ResultAssert<T, F> mapError(Function<? super E, ? extends F> mapper) {
@@ -597,11 +616,11 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
    * asserting on nested properties without intermediate variables.
    *
    * <pre>{@code
-   * ResultAssert.assertThat(result)
+   * ResultAssert.assertThat(payloadResult)
    *     .extractingValue(Payload::toUtf8String)
    *     .isEqualTo("{\"event\":\"sign-on\"}");
    *
-   * ResultAssert.assertThat(result)
+   * ResultAssert.assertThat(userResult)
    *     .extractingValue(User::name)
    *     .isEqualTo("Alice");
    * }</pre>
@@ -626,7 +645,7 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
    *     .contains("not found");
    * }</pre>
    *
-   * @return a standard AssertJ assertion on the extracted value
+   * @return a standard AssertJ assertion on the extracted error
    */
   public ObjectAssert<E> extractingError() {
     return extracted(requireErrorValue());
@@ -645,8 +664,8 @@ public final class ResultAssert<T, E> extends AbstractAssert<ResultAssert<T, E>,
    * }</pre>
    *
    * @param <U> the mapped value type
-   * @param mapper the mapping function applied to the extracted value
-   * @return a standard AssertJ assertion on the extracted value
+   * @param mapper the mapping function applied to the extracted error
+   * @return a standard AssertJ assertion on the mapped error
    */
   public <U> ObjectAssert<U> extractingError(Function<? super E, ? extends U> mapper) {
     return extracted(mapper.apply(requireErrorValue()));

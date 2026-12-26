@@ -19,6 +19,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandler;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.net.http.HttpResponse.BodySubscribers;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -307,12 +308,22 @@ class ResultHttpClientTest {
     }
 
     @Test
+    void describesTransportTimeoutAndInterruptionInJavadocExample() {
+      assertThat(HttpErrorExample.describe(new Transport(new ConnectException("refused"))))
+          .isEqualTo("network: refused");
+      assertThat(HttpErrorExample.describe(new Timeout(new HttpTimeoutException("expired"))))
+          .isEqualTo("timed out");
+      assertThat(HttpErrorExample.describe(new Interrupted())).isEqualTo("interrupted");
+    }
+
+    @Test
     void rejectedStatusIsStatusErrorWithWholeResponse() {
       server.record("/missing", 404, "no such thing");
       var result = api.get("/missing").send(BodyHandlers.ofString());
       assertThat(result).hasErrorInstanceOf(Status.class);
       var status = (Status) result.toOptionalError().orElseThrow();
       assertThat(status.code()).isEqualTo(404);
+      assertThat(HttpErrorExample.describe(status)).isEqualTo("HTTP 404: no such thing");
       assertThat(status.uri().getPath()).isEqualTo("/missing");
       assertThat(status.response().body()).isEqualTo("no such thing");
     }
@@ -361,6 +372,24 @@ class ResultHttpClientTest {
         case Result.Err<?, HttpError>(HttpError.WithResponse r) -> r.code() + ": " + r.body();
         case Result.Err<?, HttpError> err -> "no response";
       };
+    }
+
+    @Test
+    void followedRedirectExposesOnlyTheFinalResponse() {
+      server.on("/start", exchange -> {
+        exchange.getResponseHeaders().set("Location", "/end");
+        TestServer.respond(exchange, 302, "");
+      });
+      server.record("/end", 200, "done");
+      try (var client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build()) {
+        var request = api.client(client).get("/start");
+        var response = request.send(BodyHandlers.ofString()).orElseThrow();
+        assertThat(response.uri().getPath()).isEqualTo("/end");
+        assertThat(response.body()).isEqualTo("done");
+        assertThat(response.previousResponse()).isEmpty();
+        var error = request.successWhen(_ -> false).send().toOptionalError().orElseThrow();
+        assertThat(((Status) error).response().previousResponse()).isEmpty();
+      }
     }
 
     @Test

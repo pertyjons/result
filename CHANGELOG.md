@@ -6,17 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ResultHttpClient.allowCrossOrigin()` permits absolute requests to other origins.
+
 ### Changed
 
 - Clients with a base URL reject other origins by default. Use `allowCrossOrigin()` only for
   trusted targets. All headers still apply and the JDK client controls redirects.
 - HTTP URL validation rejects malformed targets early and omits raw URLs from errors.
+  Base URLs require HTTP or HTTPS, a host and a valid port if specified.
+  Prefix scheme-like relative paths with a slash, for example `/users:batch` instead of `users:batch`.
 - Release validation checks the tag against every effective Gradle project and publication version.
 
 ### Fixed
 
 - Close undelivered HTTP bodies after external future completion and interruption races.
-- Reject missing Result inputs in `map2All` and `map3All` and null callbacks in `ofCallable`
+- Reject missing Result inputs in `map2All` and `map3All` and a null callable in `ofCallable`
   and `JsonCodec.attempt`.
 - Preserve path and query data when appending parameters.
 - Keep AssertJ failure messages lazy through transformations and extractions.

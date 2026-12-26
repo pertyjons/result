@@ -35,26 +35,26 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * A fluent, immutable adapter over {@link HttpClient} whose every exchange ends in a {@link
- * Result}. The API is used in three phases, and each phase only exposes the methods that make sense
- * in it:
+ * A fluent, immutable adapter over {@link HttpClient} that reports expected failures as
+ * {@link Result.Err}. The four phases of a request are:
  *
  * <ol>
  *   <li><b>Configure a client.</b> Start from {@link #DEFAULT} or one of the {@code create}
  *       factories and derive specialised instances with {@link #baseUrl}, {@link #allowCrossOrigin},
- *       {@link #header}, {@link
- *       #timeout}, {@link #deadline(Duration)}, {@link #maxErrorBodyBytes(int)}, {@link
+ *       {@link #header}, {@link #withoutHeader}, {@link #timeout}, {@link #deadline(Duration)}, {@link #maxErrorBodyBytes(int)}, {@link
  *       #successWhen}, {@link #codec}, {@link #observe} and {@link #client}. Every such call
  *       returns a new instance; the original is untouched, so a shared constant can be refined per
  *       team or per call site without locking.
- *   <li><b>Build a request.</b> {@link #get}, {@link #delete} and {@link #head} return a {@link
- *       Request}. {@link #post}, {@link #put} and {@link #patch} return a {@link NeedsBody}, whose
+ *   <li><b>Choose a body.</b> {@link #get}, {@link #delete} and {@link #head} return a {@link
+ *       Request}. {@link #post}, {@link #put}, {@link #patch} and {@link #method} return a {@link NeedsBody}, whose
  *       only methods choose the body, so the chain cannot continue until that decision is made.
- *   <li><b>Send and handle.</b> {@link Request#send(BodyHandler)} and its overloads are the only
- *       methods with side effects. They return {@code Result<..., HttpError>}, after which the
- *       chain continues with {@code map}, {@code flatMap}, {@code mapError} and friends.
+ *   <li><b>Refine and send.</b> Set query parameters or headers, then call
+ *       {@link Request#send(BodyHandler)} or {@link Request#sendAsync(BodyHandler)}.
+ *   <li><b>Handle the result.</b> Apply {@code map}, {@code flatMap}, {@code mapError} or
+ *       {@code fold} to the Result, directly or in a future continuation.
  * </ol>
  *
+ * <p>The typed JSON requests below require a codec such as {@code result-http-jackson}.
  * <pre>{@code
  * static final ResultHttpClient API = ResultHttpClient.DEFAULT
  *     .baseUrl("https://api.example.com")
@@ -74,8 +74,8 @@ import java.util.regex.Pattern;
  * <p><b>What is an error and what is a bug.</b> Anything that depends on the network or the server
  * becomes an {@link HttpError}: connection failures, timeouts, interruption, rejected status codes
  * and undecodable bodies. Anything the programmer controls throws instead: an invalid URL, a disallowed origin,
- * a relative path without a base URL, a path template whose placeholder count does not match its arguments, a JSON method
- * without a configured {@link JsonCodec}.
+ * a relative path without a base URL, a mismatched path template or a JSON method without
+ * a configured {@link JsonCodec}.
  *
  * <p><b>Division of responsibility with {@link HttpClient}.</b> Settings that the JDK client owns,
  * such as connect timeout, redirects, proxy, SSL context, executor and HTTP version, are configured
@@ -172,7 +172,7 @@ public final class ResultHttpClient {
    * Creates a client over a new {@link HttpClient} configured inline.
    *
    * <pre>{@code
-   * ResultHttpClient.create(b -> b.connectTimeout(Duration.ofSeconds(2)).followRedirects(Redirect.NORMAL))
+   * ResultHttpClient.create(b -> b.connectTimeout(Duration.ofSeconds(2)).followRedirects(Redirect.NORMAL));
    * }</pre>
    *
    * @param configure receives the {@link HttpClient.Builder} before it is built, must not be null
@@ -207,8 +207,8 @@ public final class ResultHttpClient {
   }
 
   /**
-   * Returns a copy that resolves relative paths against {@code baseUrl}. Trailing slashes on the
-   * base and leading slashes on paths are normalised, so {@code "https://h/api/"} and {@code
+   * Returns a copy that resolves relative paths against {@code baseUrl}. At most one trailing slash
+   * on the base and one leading slash on the path are removed before joining, so {@code "https://h/api/"} and {@code
    * "https://h/api"} behave the same. Absolute URLs replace the base path and must match its
    * scheme, host and effective port unless {@link #allowCrossOrigin()} was selected.
    *
@@ -303,8 +303,9 @@ public final class ResultHttpClient {
   }
 
   /**
-   * Returns a copy that uses {@code codec} for {@link NeedsBody#json(Object)}, {@link
-   * Request#send(Class)} and {@link Request#send(TypeRef)}. Use this to supply a mapper that the
+   * Returns a copy that uses {@code codec} for {@link NeedsBody#json(Object)},
+   * {@link NeedsBody#tryJson(Object)}, {@link Request#send(Class)}, {@link Request#send(TypeRef)},
+   * {@link Request#sendAsync(Class)} and {@link Request#sendAsync(TypeRef)}. Use this to supply a mapper that the
    * rest of the application has configured instead of the one discovered through {@link
    * ServiceLoader}.
    *
@@ -605,7 +606,7 @@ public final class ResultHttpClient {
   public sealed interface NeedsBody permits BodyStep {
 
     /**
-     * Uses a JDK body publisher as-is. No {@code Content-Type} is set.
+     * Uses a JDK body publisher as-is. Leaves any configured {@code Content-Type} unchanged.
      *
      * @param publisher the body, must not be null
      * @return the request, ready to send or refine
@@ -654,8 +655,10 @@ public final class ResultHttpClient {
 
   /**
    * A request that is complete and can be sent. Query parameters, headers, timeout and success
-   * predicate are optional refinements and may be given in any order. The {@code send} methods are
-   * the only ones with side effects; after them the chain continues on {@link Result}.
+   * predicate are optional refinements and may be given in any order. Only {@code send} and
+   * {@code sendAsync} initiate HTTP exchanges. Repeated sends require a reusable body publisher.
+   * Responses expose the final URI and headers. {@link HttpResponse#previousResponse()} is
+   * always empty, including for errors with a response, even after a redirect.
    */
   public sealed interface Request permits RequestSpec {
 
@@ -684,6 +687,7 @@ public final class ResultHttpClient {
      * or individual identifiers; the name is passed to the observer unchanged.
      *
      * @param name the operation name, must not be blank or null
+     * @throws IllegalArgumentException if the operation name is blank
      * @return a request with the operation name set
      */
     Request operation(String name);
@@ -736,7 +740,7 @@ public final class ResultHttpClient {
 
     /**
      * Sends the request and reads the body with {@code handler}. The handler must produce a
-     * non-null body; to ignore the body use {@link #send()}, which yields {@link Unit}, rather than
+     * non-null body. The client does not check this at runtime. To ignore the body use {@link #send()}, which yields {@link Unit}, rather than
      * {@link BodyHandlers#discarding()}, which yields null.
      *
      * <p>Runs the exchange on a virtual thread and waits up to the total deadline. Programming
@@ -762,7 +766,7 @@ public final class ResultHttpClient {
     /**
      * Sends the request and decodes the body to {@code type} with the configured {@link JsonCodec}.
      * The status is checked before decoding, so an error body from the server becomes {@link
-     * HttpError.Status} with its raw text rather than a decoding failure.
+     * HttpError.Status} with text up to the configured error-body limit.
      *
      * @param <T> the body type
      * @param type the class to decode to, must not be null
@@ -784,10 +788,13 @@ public final class ResultHttpClient {
 
     /**
      * Asynchronous form of {@link #send(BodyHandler)}. The future completes normally with an {@code
-     * Err} for every {@link HttpError}; it only completes exceptionally if it is cancelled or the
-     * exchange fails with something that is not an {@link IOException}. The exchange and JSON
+     * Err} for every {@link HttpError}. Cancellation and exceptions escaping the exchange
+     * complete it exceptionally. The exchange and JSON
      * decoding run on a virtual thread so the total deadline can interrupt them. Argument, codec
      * and request validation errors still throw before the future is returned.
+     * Completing the returned future externally (including via {@link CompletableFuture#orTimeout})
+     * can leave work running. The client closes any undelivered {@link AutoCloseable} response
+     * body. Use {@link #deadline(Duration)} to request interruption on timeout.
      *
      * @param <T> the body type
      * @param handler the JDK body handler, must not be null

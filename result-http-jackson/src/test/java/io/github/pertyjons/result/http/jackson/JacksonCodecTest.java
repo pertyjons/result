@@ -61,6 +61,12 @@ class JacksonCodecTest {
     }
 
     @Test
+    void jsonNullCanBeRepresentedByANonNullTreeNode() {
+      assertThat(codec.decode("null", tools.jackson.databind.JsonNode.class))
+          .hasValueInstanceOf(tools.jackson.databind.node.NullNode.class);
+    }
+
+    @Test
     void decodesJsonNullToError() {
       assertThat(codec.decode("null", Person.class))
           .hasError(CodecError.of("JSON codec produced null"));

@@ -10,8 +10,8 @@ import java.util.Optional;
  * a message alone, so no exception is ever constructed just to be carried as a value.
  *
  * <pre>{@code
- * CodecError.of("not a Person: " + json)        // a codec's own finding, no exception involved
- * CodecError.of(jacksonException)               // a library's exception, kept as the cause
+ * CodecError.of("not a Person: " + json);        // a codec's own finding, no exception involved
+ * CodecError.of(jacksonException);               // a library's exception, kept as the cause
  * }</pre>
  *
  * @param message what went wrong, never null

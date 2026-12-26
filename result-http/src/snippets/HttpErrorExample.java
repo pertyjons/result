@@ -7,7 +7,7 @@ final class HttpErrorExample {
     // @start region="message"
     String message = switch (error) {
       case Transport(var cause)      -> "network: " + cause.getMessage();
-      case Timeout(var cause)        -> "timed out";
+      case Timeout(_)                -> "timed out";
       case Interrupted()             -> "interrupted";
       case Status s                  -> "HTTP " + s.code() + ": " + s.body();
       case Decode(var codecError, _) -> "unreadable body: " + codecError.message();
